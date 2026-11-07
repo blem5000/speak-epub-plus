@@ -360,6 +360,12 @@ class ChapterPlan:
     #: Title part path (1 s pause appended) merged ahead of part_paths;
     #: None = legacy layout (no title part). Never deleted by keep_parts.
     title_part_path: Optional[str] = None
+    #: True when build_generation_plan validated the existing merged chapter
+    #: file against the full chapter text. finalize_chapter_audio must then
+    #: trust it even when its _parts files are gone (keep_parts=False prunes
+    #: them after every merge, so a missing part set is NOT evidence of an
+    #: incomplete merge).
+    merged_verified: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -1075,6 +1081,9 @@ def build_generation_plan(
       become their own part jobs with a voice override (Edge engine only);
       narration keeps the run voice. Without it the plan is unchanged
     - ChapterPlan mirror speak.py:75
+    - `ChapterPlan.merged_verified` records that the existing merged chapter
+      MP3 was validated against the full body text, so finalize trusts it even
+      after keep_parts=False pruned its _parts files
     - empty chunks -> plan with [],[] and no jobs
     I/O only (os + ffprobe resume validation), no edge_tts.
     """
@@ -1236,7 +1245,9 @@ def build_generation_plan(
                     )
                 )
 
-        plans.append(ChapterPlan(chapter_number, title, chapter_mp3, body_paths, marker_entries, title_path))
+        plans.append(
+            ChapterPlan(chapter_number, title, chapter_mp3, body_paths, marker_entries, title_path, merged_ok)
+        )
 
     return plans, jobs
 
@@ -2257,50 +2268,77 @@ def finalize_chapter_audio(
                 if size == 0:
                     print(f"Warning: existing merged file empty, will re-merge: {plan.chapter_mp3}")
                 else:
-                    # Completeness gate: a merge is only reusable when every
-                    # input part is still there. A merge built from an
-                    # incomplete part set passes the size+duration gates and
-                    # would ship a silent gap. MP3 frames are copied verbatim
-                    # by the concat, so the merged size must cover the parts.
+                    # Completeness gate: when a PARTIAL part set is still on
+                    # disk, the merge may predate the missing parts (it passes
+                    # the size+duration gates but ships a silent gap), so it is
+                    # rebuilt from those parts.
+                    #
+                    # A pruned part set is a different story: keep_parts=False
+                    # deletes the _parts files right after every successful
+                    # merge, so on the next run ALL body parts are gone. That is
+                    # not evidence of an incomplete merge — treating it as such
+                    # discarded every merged chapter and fell back to the
+                    # surviving title part, so the final M4B contained only the
+                    # spoken chapter titles. The merge validated by
+                    # build_generation_plan against the full chapter text
+                    # (`merged_verified`) is trusted; an unverified merge is
+                    # still the only copy of the chapter when nothing is left to
+                    # rebuild it from.
+                    present_inputs = [p for p in merge_inputs if os.path.isfile(p)]
                     missing_inputs = [p for p in merge_inputs if not os.path.isfile(p)]
                     parts_total = 0
-                    for p in merge_inputs:
+                    for p in present_inputs:
                         try:
                             parts_total += os.path.getsize(p)
                         except OSError:
                             pass
-                    if missing_inputs:
+                    merged_verified = bool(getattr(plan, "merged_verified", False))
+                    all_pruned = not present_inputs
+                    reuse_ok = True
+                    if missing_inputs and not all_pruned and not merged_verified:
                         print(
                             f"Warning: existing merged file built from an incomplete part set, "
                             f"will re-merge: {plan.chapter_mp3}"
                         )
-                    elif parts_total > 0 and size < parts_total * 0.9:
+                        reuse_ok = False
+                    elif missing_inputs and all_pruned and not merged_verified:
+                        # nothing is left to merge from: discarding the merge
+                        # would lose the chapter entirely
+                        print(
+                            f"Warning: Chapter {plan.chapter_number:03d} part files are gone and the merged "
+                            f"file could not be verified — reusing it: {plan.chapter_mp3}"
+                        )
+                    elif not missing_inputs and parts_total > 0 and size < parts_total * 0.9:
                         print(
                             f"Warning: existing merged file is smaller than its parts "
                             f"({size} B < {int(parts_total * 0.9)} B), will re-merge: {plan.chapter_mp3}"
                         )
-                    else:
-                        # Corrupt zero-duration merges must not be reused when
-                        # ffprobe can tell (size gate alone keeps gappy merges).
-                        # Only applies to plausibly-large files — tiny test
-                        # fixtures stay on the legacy size path.
+                        reuse_ok = False
+
+                    # Corrupt zero-duration merges must not be reused when
+                    # ffprobe can tell (size gate alone keeps gappy merges).
+                    # Only applies to plausibly-large files — tiny test
+                    # fixtures stay on the legacy size path.
+                    if reuse_ok:
                         try:
-                            if (
+                            probe_broken = (
                                 size >= MIN_PART_BYTES
                                 and ffprobe_available()
                                 and get_duration_ms(plan.chapter_mp3) <= 0
-                            ):
-                                print(f"Warning: existing merged file has no duration, will re-merge: {plan.chapter_mp3}")
-                            else:
-                                audio_entries.append((plan.chapter_number, plan.title, plan.chapter_mp3))
-                                size_kb = size // 1024
-                                print(f"Chapter {plan.chapter_number:03d}: existing merged file reused ({size_kb} KB)")
-                                _emit_chapter()
-                                continue
+                            )
                         except Exception:
-                            audio_entries.append((plan.chapter_number, plan.title, plan.chapter_mp3))
+                            # a failed probe must not throw away valid audio
+                            probe_broken = False
+                        if probe_broken:
+                            print(f"Warning: existing merged file has no duration, will re-merge: {plan.chapter_mp3}")
+                        else:
                             size_kb = size // 1024
-                            print(f"Chapter {plan.chapter_number:03d}: existing merged file reused ({size_kb} KB)")
+                            suffix = ", part files pruned" if missing_inputs else ""
+                            audio_entries.append((plan.chapter_number, plan.title, plan.chapter_mp3))
+                            print(
+                                f"Chapter {plan.chapter_number:03d}: existing merged file reused "
+                                f"({size_kb} KB{suffix})"
+                            )
                             _emit_chapter()
                             continue
             except OSError:

@@ -3174,6 +3174,106 @@ def test_finalize_chapter_audio_merges_title_part_first(tmp_path):
     assert entries == entries_expect
 
 
+def test_finalize_chapter_audio_reuses_merge_when_parts_pruned(tmp_path):
+    """Regression: keep_parts=False prunes the _parts files after every merge.
+
+    The next run must reuse the merged chapter MP3 — the old completeness gate
+    treated the missing part set as an incomplete merge, dropped the chapter and
+    kept only the surviving title part, so the M4B contained just the spoken
+    chapter titles.
+    """
+    out = tmp_path
+    title_part = out / "010_C10.title.mp3"
+    title_part.write_bytes(b"title")
+    merged = out / "010_C10.mp3"
+    merged.write_bytes(b"m" * 4096)
+    pruned_body = out / "_parts" / "010_C10_part001.mp3"  # gone: keep_parts=False
+    plan = ChapterPlan(
+        10,
+        "C10",
+        str(merged),
+        [str(pruned_body)],
+        [(10, "C10 - title", str(title_part)), (10, "C10 - part 1", str(pruned_body))],
+        title_part_path=str(title_part),
+        merged_verified=True,
+    )
+
+    def _no_merge(*_a, **_kw):
+        raise AssertionError("a verified merge with pruned parts must not be re-merged")
+
+    with patch("core.tts.ffmpeg_available", return_value=True):
+        with patch("core.tts.ffprobe_available", return_value=False):
+            with patch("core.tts.concat_mp3_files", side_effect=_no_merge):
+                entries = finalize_chapter_audio([plan], keep_parts=False)
+
+    # the full chapter, not just its title part
+    assert entries == [(10, "C10", str(merged))]
+
+
+def test_finalize_chapter_audio_reuses_unverified_merge_when_nothing_left(tmp_path):
+    """No parts and no verification: the merge is still the only copy."""
+    out = tmp_path
+    merged = out / "011_C11.mp3"
+    merged.write_bytes(b"m" * 4096)
+    gone = out / "_parts" / "011_C11_part001.mp3"
+    plan = ChapterPlan(11, "C11", str(merged), [str(gone)], [], title_part_path=None)
+
+    with patch("core.tts.ffmpeg_available", return_value=True):
+        with patch("core.tts.ffprobe_available", return_value=False):
+            entries = finalize_chapter_audio([plan], keep_parts=False)
+
+    assert entries == [(11, "C11", str(merged))]
+
+
+def test_finalize_chapter_audio_keeps_gate_for_partial_part_set(tmp_path, capsys):
+    """A merge that still has some of its parts on disk stays untrusted."""
+    out = tmp_path
+    part1 = out / "_parts" / "012_C12_part001.mp3"
+    part1.parent.mkdir(parents=True)
+    part1.write_bytes(b"a" * 2048)
+    merged = out / "012_C12.mp3"
+    merged.write_bytes(b"m" * 4096)
+    missing = out / "_parts" / "012_C12_part002.mp3"
+    plan = ChapterPlan(
+        12,
+        "C12",
+        str(merged),
+        [str(part1), str(missing)],
+        [(12, "C12 - part 1", str(part1)), (12, "C12 - part 2", str(missing))],
+        title_part_path=None,
+    )
+
+    with patch("core.tts.ffmpeg_available", return_value=True):
+        entries = finalize_chapter_audio([plan], keep_parts=True)
+
+    assert "incomplete part set" in capsys.readouterr().out
+    assert entries == [(12, "C12 - part 1", str(part1))]
+
+
+def test_build_generation_plan_marks_verified_merged_chapter(tmp_path):
+    """The plan-level text check is what lets finalize trust a pruned merge."""
+    out = tmp_path / "out"
+    out.mkdir()
+    text = "Rozdzial 15. " + "Nad morzem wialo. " * 400  # forces body parts
+    safe = sanitize_filename("Rozdzial 15", fallback="Chapter_015")
+    merged = out / f"015_{safe}.mp3"
+    merged.write_bytes(b"m" * 4096)
+    title_part = out / f"015_{safe}.title.mp3"
+    title_part.write_bytes(b"t" * 4096)
+    trusted = {merged, title_part}
+
+    def _only_existing_valid(path, *_a, **_kw):
+        return Path(path) in trusted
+
+    with patch("core.tts.ffmpeg_available", return_value=True):
+        with patch("core.tts._ensure_valid_or_drop", side_effect=_only_existing_valid):
+            plans, jobs = build_generation_plan([(15, "Rozdzial 15", text)], str(out), 3500)
+
+    assert plans[0].merged_verified is True
+    # nothing is re-synthesised: the merge already covers the chapter body
+    assert jobs == []
+
+
 def test_finalize_chapter_audio_discovers_plan_with_title_fallback():
     # planning-level guard: ChapterPlan with title part still lists the
     # chapter file as the single entry, not separate title/part files
