@@ -48,6 +48,7 @@ export default function QueuePanel({
 
   return (
     <section
+      id="queue-panel"
       className="mt-6 rounded-lg border bg-card p-6 shadow-sm"
       aria-label={t("queue.title") as string}
       data-testid="queue-panel"

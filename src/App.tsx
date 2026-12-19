@@ -26,6 +26,58 @@ import { useFetcher } from "./hooks/useFetcher";
 import { useGlobalKeys } from "./hooks/useGlobalKeys";
 import { selectedUrlsForFetch as urlsForFetch } from "./lib/selection";
 
+type NavIconName = "convert" | "library" | "queue" | "advanced" | "settings";
+
+function NavIcon({ name }: { name: NavIconName }): JSX.Element {
+  const common = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    className: "h-4 w-4 shrink-0",
+    "aria-hidden": true,
+  };
+  if (name === "convert") {
+    return (
+      <svg {...common}>
+        <path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" />
+      </svg>
+    );
+  }
+  if (name === "library") {
+    return (
+      <svg {...common}>
+        <path d="M4 5.5A1.5 1.5 0 015.5 4H11v16H5.5A1.5 1.5 0 014 18.5v-13z" />
+        <path d="M11 4h7.5A1.5 1.5 0 0120 5.5v13a1.5 1.5 0 01-1.5 1.5H11" />
+      </svg>
+    );
+  }
+  if (name === "queue") {
+    return (
+      <svg {...common}>
+        <path d="M4 6h16M4 12h16M4 18h10" />
+      </svg>
+    );
+  }
+  if (name === "advanced") {
+    return (
+      <svg {...common}>
+        <path d="M12 3l9 5-9 5-9-5 9-5z" />
+        <path d="M3 13l9 5 9-5" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </svg>
+  );
+}
+
 export default function App(): JSX.Element {
   const [locale, setLocaleState] = useState(getLocale());
   const [query, setQuery] = useState("");
@@ -368,6 +420,7 @@ export default function App(): JSX.Element {
   const [audioFormat, setAudioFormat] = useState<AudioFormat>("m4b");
   const [outputDir, setOutputDir] = useState<string>("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [activeNav, setActiveNav] = useState<"convert" | "library" | "queue" | "advanced" | "settings">("convert");
   const [epubTouched, setEpubTouched] = useState(false);
   const [audioTouched, setAudioTouched] = useState(false);
   const [phase, setPhase] = useState<"idle" | "fetching" | "epub" | "audio">("idle");
@@ -731,19 +784,133 @@ export default function App(): JSX.Element {
     }
   };
 
-  return (    <div className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-[960px] px-6 py-8">
+  const scrollToSection = (id: string): void => {
+    document.getElementById(id)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
+
+  const navTo = (key: "convert" | "library" | "queue" | "advanced" | "settings"): void => {
+    setActiveNav(key);
+    if (key === "convert") {
+      scrollToSection("section-convert");
+    } else if (key === "library") {
+      scrollToSection("library-panel");
+    } else if (key === "queue") {
+      scrollToSection(queue.length > 0 || queueOutcomes.length > 0 ? "queue-panel" : "section-fetcher-queue");
+    } else {
+      setAdvancedOpen(true);
+      if (key === "settings") window.setTimeout(() => scrollToSection("section-settings"), 0);
+      else scrollToSection("section-advanced");
+    }
+  };
+
+  const busy = jobRunning || queueRunning;
+  const navItems: Array<{
+    key: "convert" | "library" | "queue" | "advanced";
+    label: string;
+    testid: string;
+    disabled?: boolean;
+  }> = [
+    { key: "convert", label: t("nav.convert") as string, testid: "sidebar-nav-convert" },
+    { key: "library", label: t("nav.library") as string, testid: "sidebar-nav-library", disabled: library.length === 0 },
+    {
+      key: "queue",
+      label: t("nav.queue") as string,
+      testid: "sidebar-nav-queue",
+      disabled: !(queue.length > 0 || queueOutcomes.length > 0 || (hasSelectedUrl && !chapterLoading)),
+    },
+    { key: "advanced", label: t("nav.advanced") as string, testid: "sidebar-nav-advanced" },
+  ];
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-background text-foreground">
+      <aside
+        className="flex w-[216px] shrink-0 flex-col border-r border-border bg-[var(--sidebar)]"
+        aria-label={t("nav.label") as string}
+      >
+        <div
+          className="flex items-center gap-2.5 px-4 pb-5 pt-5"
+          data-tauri-drag-region
+          style={{ WebkitAppRegion: "drag" } as unknown as React.CSSProperties}
+        >
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground shadow-sm">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+              <path d="M9 7.5l8 4.5-8 4.5v-9z" />
+            </svg>
+          </span>
+          <span className="text-body font-semibold tracking-tight">{t("app.title")}</span>
+        </div>
+
+        <nav className="flex flex-col gap-1 px-2.5" aria-label={t("nav.label") as string}>
+          {navItems.map((item) => {
+            const active = activeNav === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-testid={item.testid}
+                onClick={() => navTo(item.key)}
+                disabled={item.disabled}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-body transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${
+                  active
+                    ? "bg-muted font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                }`}
+              >
+                {active ? (
+                  <span aria-hidden="true" className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-accent" />
+                ) : null}
+                <NavIcon name={item.key} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="mt-auto space-y-3 px-2.5 pb-4 pt-6">
+          <button
+            type="button"
+            data-testid="sidebar-settings"
+            onClick={() => navTo("settings")}
+            aria-current={activeNav === "settings" ? "page" : undefined}
+            className={`relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-body transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              activeNav === "settings"
+                ? "bg-muted font-medium text-foreground"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            }`}
+          >
+            {activeNav === "settings" ? (
+              <span aria-hidden="true" className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-accent" />
+            ) : null}
+            <NavIcon name="settings" />
+            <span className="truncate">{t("settings.gear")}</span>
+          </button>
+
+          <div data-testid="sidebar-status" className="rounded-xl border border-border bg-card/60 p-3">
+            <div className="flex items-center gap-2 text-body-sm font-medium">
+              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${busy ? "animate-pulse bg-warning" : "bg-success"}`} />
+              <span className="truncate">{busy ? t("sidebar.working") : t("sidebar.ready")}</span>
+            </div>
+            <p className="mt-1 truncate text-xs text-muted-foreground">
+              {hasSelectedUrl && N > 0
+                ? `${t("chapterList.title")} ${from}–${to} / ${N}`
+                : t("sidebar.subtitle")}
+            </p>
+          </div>
+        </div>
+      </aside>
+
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[1080px] px-8 py-7">
         {/* Header */}
         <header
           data-tauri-drag-region
-          className="mb-8 flex items-center justify-between"
+          className="mb-6 flex items-start justify-between gap-4"
           style={{ WebkitAppRegion: "drag" } as unknown as React.CSSProperties}
         >
           <div data-tauri-drag-region>
-            <h1 className="text-display font-semibold tracking-tight">
-              {t("app.title")}
-            </h1>
-            <p className="text-body-sm text-muted-foreground">
+            <h1 className="text-display font-semibold tracking-tight">{t("nav.convert")}</h1>
+            <p className="mt-1 text-body-sm text-muted-foreground">
               {t("app.subtitle")} — {t("find.hint")}
             </p>
           </div>
@@ -751,7 +918,7 @@ export default function App(): JSX.Element {
             <button
               type="button"
               onClick={toggleLocale}
-              className="rounded-md border bg-card px-3 py-1.5 text-body-sm hover:bg-muted"
+              className="rounded-lg border border-border bg-card px-3.5 py-2 text-body-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label="Toggle locale"
             >
               {locale.toUpperCase()}
@@ -815,11 +982,9 @@ export default function App(): JSX.Element {
         <RuntimeBanner />
 
         {/* Find surface — FindInput + ResultsTable per spec 1.3 */}
-        <section className="mt-6 rounded-lg border bg-card p-6 shadow-sm">
-          <h2 className="text-heading font-semibold">{t("find.title")}</h2>
-          <div className="mt-4">
+        <section id="section-convert" className="mt-2">
+          <div>
             <FindInput value={query} onChange={setQuery} searching={searching} />
-            <p className="mt-2 text-body-sm text-muted-foreground">{t("find.hint")}</p>
             <SearchHistory
               entries={history}
               onPick={(q) => setQuery(q)}
@@ -944,7 +1109,7 @@ export default function App(): JSX.Element {
             </p>
           ) : null}
           {hasSelectedUrl && !chapterLoading ? (
-            <div className="mt-6 space-y-3 border-t pt-4" data-testid="wizard-options">
+            <div className="mt-4 space-y-3 rounded-xl border bg-card p-5" data-testid="wizard-options">
               <RangeBar
                 from={from}
                 to={to}
@@ -1024,7 +1189,7 @@ export default function App(): JSX.Element {
         {/* Fetcher Queue — AD-6 live bus, expanded per-chapter + per-part (Story 4.1) */}
         {hasSelectedUrl && !chapterLoading ? (
           <>
-            <div className="mt-4 flex flex-wrap items-center gap-2">
+            <div id="section-fetcher-queue" className="mt-4 flex flex-wrap items-center gap-2">
               {fetcherError ? (
                 <span className="ml-3 text-body-sm text-destructive" role="alert" data-testid="fetcher-error">
                   {fetcherError}
@@ -1100,6 +1265,7 @@ export default function App(): JSX.Element {
 
         {/* Advanced — power options behind a collapsible arrow */}
         <section
+          id="section-advanced"
           className="mt-6 rounded-lg border bg-card shadow-sm"
           aria-label={t("wizard.advanced") as string}
           data-testid="advanced-section"
@@ -1139,7 +1305,9 @@ export default function App(): JSX.Element {
               </div>
 
               {/* Settings form (same store keys as the modal variant) */}
-              <Settings open={advancedOpen} onClose={() => {}} variant="inline" />
+              <div id="section-settings">
+                <Settings open={advancedOpen} onClose={() => {}} variant="inline" />
+              </div>
 
               {/* Filters — Story 2.3 plain+regex gate */}
               <Filters />
@@ -1264,7 +1432,8 @@ export default function App(): JSX.Element {
              chapterIndex={previewChapter.index}
            />
          ) : null}
-      </div>
+        </div>
+      </main>
     </div>
   );
 }

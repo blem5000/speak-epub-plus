@@ -1407,29 +1407,33 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className="flex items-center gap-2">
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="text-body-sm font-medium">{t("settings.audio.normalize")}</span>
                       <input
                         type="checkbox"
                         data-testid="settings-audio-normalize"
                         checked={normalizeAudio}
                         onChange={handleNormalizeToggle}
+                        role="switch"
+                        aria-checked={normalizeAudio}
                         className="h-4 w-4 accent-accent"
                       />
-                      <span className="text-body-sm font-medium">{t("settings.audio.normalize")}</span>
                     </span>
                     <span className="text-body-sm text-muted-foreground">{t("settings.helper.normalize")}</span>
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className="flex items-center gap-2">
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="text-body-sm font-medium">{t("settings.audio.trim")}</span>
                       <input
                         type="checkbox"
                         data-testid="settings-audio-trim"
                         checked={trimSilence}
                         onChange={handleTrimToggle}
+                        role="switch"
+                        aria-checked={trimSilence}
                         className="h-4 w-4 accent-accent"
                       />
-                      <span className="text-body-sm font-medium">{t("settings.audio.trim")}</span>
                     </span>
                     <span className="text-body-sm text-muted-foreground">{t("settings.helper.trim")}</span>
                   </label>

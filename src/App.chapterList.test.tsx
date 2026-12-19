@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import App from "./App";
 
-vi.mock("@/lib/sidecar", () => ({
+vi.mock("@/lib/sidecar", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/sidecar")>("@/lib/sidecar")),
   callSidecar: vi.fn(),
   getStore: vi.fn().mockResolvedValue({ id: "0", result: { keepEPUB: true } }),
   setStore: vi.fn().mockResolvedValue({ id: "0", result: {} }),
@@ -53,6 +54,19 @@ describe("App chapter-list integration", () => {
 
   afterEach(() => {
     i18n.__resetLocaleForTest();
+  });
+
+  it("sidebar navigates to Advanced/Settings and keeps the brand title", async () => {
+    render(<App />);
+    expect(screen.getByText("Speak EPUB")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-nav-convert")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("sidebar-nav-library")).toBeDisabled();
+    expect(screen.getByTestId("sidebar-nav-queue")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("sidebar-nav-advanced"));
+    expect(await screen.findByTestId("advanced-content")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-nav-advanced")).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByTestId("sidebar-settings"));
+    expect(screen.getByTestId("sidebar-settings")).toHaveAttribute("aria-current", "page");
   });
 
   it("shows 6-row skeleton when hasSelectedUrl && loading", async () => {

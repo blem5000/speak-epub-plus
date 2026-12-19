@@ -1,23 +1,25 @@
 @import "tailwindcss";
 
 :root {
-  /* DESIGN.md tokens as CSS vars — light */
-  --background: #F8F9FA;
-  --foreground: #1A1D23;
-  --muted: #F1F3F5;
-  --muted-foreground: #6B7280;
-  --border: #E5E7EB;
-  --input: #E5E7EB;
-  --ring: #2B5CE6;
-  --primary: #1A1D23;
-  --primary-foreground: #FFFFFF;
-  --accent: #2B5CE6;
-  --accent-foreground: #FFFFFF;
-  --success: #0E9F6E;
-  --warning: #E3A008;
-  --destructive: #E02424;
-  --card: #FFFFFF;
-  --card-foreground: #1A1D23;
+  /* DESIGN.md tokens — dark desktop shell matching the reference app */
+  --background: #17181b;
+  --sidebar: #121316;
+  --foreground: #f3f4f6;
+  --muted: #26282d;
+  --muted-foreground: #9ba1ab;
+  --border: #2b2e34;
+  --input: #353840;
+  --control: #1b1c20;
+  --ring: #5b8af5;
+  --primary: #f3f4f6;
+  --primary-foreground: #17181b;
+  --accent: #4d7ef7;
+  --accent-foreground: #ffffff;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --destructive: #f87171;
+  --card: #202226;
+  --card-foreground: #f3f4f6;
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -33,26 +35,7 @@
   --rounded-md: var(--radius-md);
   --font-mono-token: var(--font-mono);
 
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0F1115;
-    --foreground: #E6E8EB;
-    --muted: #1E2128;
-    --muted-foreground: #9AA0AE;
-    --border: #2A2E37;
-    --input: #2A2E37;
-    --ring: #6B8AFF;
-    --primary: #E6E8EB;
-    --primary-foreground: #0F1115;
-    --accent: #6B8AFF;
-    --accent-foreground: #0F1115;
-    --card: #1A1D23;
-    --card-foreground: #E6E8EB;
-    color-scheme: dark;
-  }
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -89,6 +72,7 @@ body {
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 .mono {
@@ -96,10 +80,84 @@ body {
   font-size: 12px;
 }
 
+/* Recessed form controls on the charcoal cards (checkbox/range keep native) */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+select,
+textarea {
+  background-color: var(--control);
+  color: var(--foreground);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted-foreground);
+}
+
+/* iOS-style toggle for role="switch" checkboxes (Settings rows) */
+input[type="checkbox"][role="switch"] {
+  appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex: none;
+  border-radius: 9999px;
+  border: 1px solid var(--input);
+  background: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+input[type="checkbox"][role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #c7cad1;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+input[type="checkbox"][role="switch"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input[type="checkbox"][role="switch"]:checked::after {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+
+input[type="checkbox"][role="switch"]:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* Focus ring discipline — 2px ring */
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-clip: content-box;
+  background-color: #3a3d44;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #4a4e57;
 }
 
 @media (prefers-reduced-motion: reduce) {

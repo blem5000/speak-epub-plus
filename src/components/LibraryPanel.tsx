@@ -39,6 +39,7 @@ export default function LibraryPanel({
   if (entries.length === 0) return null;
   return (
     <section
+      id="library-panel"
       className="mt-6 rounded-lg border bg-card p-6 shadow-sm"
       aria-label={t("library.title") as string}
       data-testid="library-panel"
