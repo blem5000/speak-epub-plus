@@ -311,23 +311,53 @@ def ensure_kokoro_engine(on_log: Optional[Callable[[str], None]] = None) -> Dict
 
 
 def _download_and_extract(url: str, target: Path, on_log: Optional[Callable[[str], None]] = None) -> None:
+    """Download a tier zip and unpack it into `target`.
+
+    Emits progress while downloading: the GUI aborts a sidecar call after
+    300 s of silence, and a 1.2 GB GPU tier is well past that. An overall
+    deadline keeps a stalled connection from hanging the build forever.
+    """
     import urllib.request
     import zipfile
 
+    def _log(line: str) -> None:
+        if on_log is not None:
+            try:
+                on_log(line)
+            except Exception:
+                pass
+
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = target.parent / f".staging-{target.name}-{os.getpid()}"
+    started = time.monotonic()
     try:
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True, exist_ok=True)
         archive = staging / "asset.zip"
         req = urllib.request.Request(url, headers={"User-Agent": "speak-epub/1 (kokoro engine)"})
+        done = 0
+        total: Optional[int] = None
+        next_mark = _DL_PROGRESS_EVERY
         with urllib.request.urlopen(req, timeout=_DL_TIMEOUT_SEC) as resp:
+            try:
+                length = resp.headers.get("Content-Length")
+                total = int(length) if length else None
+            except Exception:
+                total = None
             with open(archive, "wb") as f:
                 while True:
+                    if time.monotonic() - started > _DL_TOTAL_TIMEOUT_SEC:
+                        raise RuntimeError(f"download timed out after {_DL_TOTAL_TIMEOUT_SEC}s")
                     chunk = resp.read(256 * 1024)
                     if not chunk:
                         break
                     f.write(chunk)
+                    done += len(chunk)
+                    if done >= next_mark:
+                        next_mark = done + _DL_PROGRESS_EVERY
+                        tail = f" of ~{total // (1024 * 1024)} MB" if total else ""
+                        _log(f"downloading: {done // (1024 * 1024)} MB{tail}…")
+        _log(f"downloaded {done // (1024 * 1024)} MB — extracting…")
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(staging)
         archive.unlink(missing_ok=True)
