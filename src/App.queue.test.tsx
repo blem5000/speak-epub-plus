@@ -34,12 +34,15 @@ const results = [
 vi.mock("@/hooks/useDebouncedSearch", () => ({
   useDebouncedSearch: () => ({ searching: false, results, error: null }),
 }));
+// the list is configurable per test; default empty (no selection)
+let chapterListMock: Array<{ index: number; title: string; url: string }> = [];
 vi.mock("@/hooks/useChapterList", () => ({
-  useChapterList: () => ({ loading: false, list: [], error: null, cover: null }),
+  useChapterList: () => ({ loading: false, list: chapterListMock, error: null, cover: null }),
 }));
+let fetchingMock = false;
 vi.mock("@/hooks/useFetcher", () => ({
   useFetcher: () => ({
-    fetching: false,
+    fetching: fetchingMock,
     logs: [],
     throttle: { tier: "polite", delay: 4000 },
     statuses: {},
@@ -61,6 +64,8 @@ import App from "./App";
 describe("App — batch queue", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    chapterListMock = [];
+    fetchingMock = false;
     // the App asks for the saved selection on mount
     mockCallSidecar.mockResolvedValue({ id: "1", result: {} });
   });
@@ -70,6 +75,8 @@ describe("App — batch queue", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("queue-add-0")).toBeInTheDocument());
     await user.click(screen.getByTestId("queue-add-0"));
+    // the queue lives on its own page: the tab is enabled once it has items
+    await user.click(screen.getByTestId("sidebar-nav-queue"));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toBeInTheDocument());
     expect(screen.getByTestId("queue-item-https://www.novelphoenix.com/a")).toBeInTheDocument();
   });
@@ -109,6 +116,7 @@ describe("App — batch queue", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("queue-add-0")).toBeInTheDocument());
     await user.click(screen.getByTestId("queue-add-0"));
+    await user.click(screen.getByTestId("sidebar-nav-queue"));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toBeInTheDocument());
     await user.click(screen.getByTestId("queue-convert"));
 
@@ -149,6 +157,7 @@ describe("App — batch queue", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("queue-add-0")).toBeInTheDocument());
     await user.click(screen.getByTestId("queue-add-0"));
+    await user.click(screen.getByTestId("sidebar-nav-queue"));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toBeInTheDocument());
     await user.click(screen.getByTestId("queue-convert"));
 
@@ -193,6 +202,7 @@ describe("App — batch queue", () => {
     // two books queued: the stop must prevent the second one from starting
     await user.click(screen.getByTestId("queue-add-0"));
     await user.click(screen.getByTestId("queue-add-1"));
+    await user.click(screen.getByTestId("sidebar-nav-queue"));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toBeInTheDocument());
 
     await user.click(screen.getByTestId("queue-convert"));
@@ -205,5 +215,57 @@ describe("App — batch queue", () => {
     // the second book must never be requested
     const listed = mockCallSidecar.mock.calls.filter((c) => c[0] === "listChapters");
     expect(listed.length).toBe(1);
+  });
+});
+
+describe("App — queue page hosts the running job", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fetchingMock = false;
+    chapterListMock = [
+      { index: 1, title: "Chapter 1", url: "https://www.novelphoenix.com/a/1" },
+      { index: 2, title: "Chapter 2", url: "https://www.novelphoenix.com/a/2" },
+    ];
+    mockCallSidecar.mockImplementation(async (method: string) => {
+      if (method === "getSelection")
+        return { id: "0", result: { selection: [], from: 1, to: 2, url: "https://www.novelphoenix.com/a" } };
+      return { id: "0", result: {} };
+    });
+  });
+
+  it("starting the wizard flips to the queue page and offers Stop there", async () => {
+    const user = userEvent.setup();
+    // hold listChapters open so the job stays running (getSelection must
+    // still answer or the wizard has nothing selected to start)
+    mockCallSidecar.mockImplementation(async (method: string) => {
+      if (method === "getSelection")
+        return { id: "0", result: { selection: [], from: 1, to: 2, url: "https://www.novelphoenix.com/a" } };
+      if (method === "listChapters") return await new Promise(() => {});
+      return { id: "1", result: {} };
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("queue-add-0")).toBeInTheDocument());
+    // the wizard is on the Convert page
+    await user.click(screen.getByTestId("sidebar-nav-convert"));
+    await waitFor(() => expect(screen.getByTestId("wizard-options")).toBeInTheDocument());
+    // the fetcher reports "in progress" while listChapters hangs
+    fetchingMock = true;
+    await user.click(screen.getByTestId("range-start"));
+    // the app switches to the Queue page, where progress lives
+    await waitFor(() => expect(screen.getByTestId("page-queue")).not.toHaveAttribute("hidden"));
+    expect(screen.getByTestId("sidebar-nav-queue")).toHaveAttribute("aria-current", "page");
+    // and Stop is reachable there without going back
+    expect(await screen.findByTestId("page-queue-stop")).toBeInTheDocument();
+  });
+
+  it("switching pages never scrolls the document", async () => {
+    const user = userEvent.setup();
+    const spy = vi.fn();
+    window.HTMLElement.prototype.scrollIntoView = spy;
+    render(<App />);
+    await user.click(screen.getByTestId("sidebar-nav-advanced"));
+    await user.click(screen.getByTestId("sidebar-settings"));
+    await user.click(screen.getByTestId("sidebar-nav-convert"));
+    expect(spy).not.toHaveBeenCalled();
   });
 });

@@ -124,9 +124,9 @@ describe("App 4.4 — state treatments + a11y + platform", () => {
     expect(header).not.toBeNull();
   });
 
-  it("advanced panel toggle present alongside announcer", async () => {
+  it("advanced tab present alongside announcer", async () => {
     render(<App />);
-    expect(await screen.findByTestId("advanced-toggle")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-nav-advanced")).toBeInTheDocument();
     expect(await screen.findByTestId("surface-announcer")).toBeInTheDocument();
   });
 });

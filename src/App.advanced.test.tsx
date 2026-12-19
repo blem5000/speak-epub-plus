@@ -70,27 +70,32 @@ describe("App advanced panel integration", () => {
     mockGetStore.mockResolvedValue({ id: "0", result: { voice: "en-US-AndrewNeural", parallel: 3 } });
   });
 
-  it("advanced panel is collapsed by default and expands on toggle", async () => {
+  it("advanced is its own page: hidden until the tab is clicked", async () => {
     const user = userEvent.setup();
     render(<App />);
-    const toggle = await screen.findByTestId("advanced-toggle");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // the page is not mounted before its first visit
     expect(screen.queryByTestId("advanced-content")).not.toBeInTheDocument();
-    await user.click(toggle);
+    await user.click(screen.getByTestId("sidebar-nav-advanced"));
     expect(await screen.findByTestId("advanced-content")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-nav-advanced")).toHaveAttribute("aria-current", "page");
     expect(screen.queryByTestId("settings-dialog")).not.toBeInTheDocument();
+    // the convert page is hidden, not rendered alongside
+    expect(screen.getByTestId("page-convert")).toHaveAttribute("hidden");
   });
 
-  it("expanded panel hosts filters (input + table) and inline settings", async () => {
+  it("advanced page hosts filters (input + table), chapter details and the settings page link", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByTestId("advanced-toggle"));
+    await user.click(screen.getByTestId("sidebar-nav-advanced"));
     const content = await screen.findByTestId("advanced-content");
     await waitFor(() => {
       expect(content.querySelector('[data-testid="filter-input"]')).not.toBeNull();
     });
     expect(content.querySelector('[data-testid="filters-table"]')).not.toBeNull();
-    expect(screen.getByTestId("settings-inline")).toBeInTheDocument();
+    // settings are a separate page now
+    expect(screen.queryByTestId("settings-inline")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("sidebar-settings"));
+    expect(await screen.findByTestId("settings-inline")).toBeInTheDocument();
     expect(screen.getByTestId("settings-audio-voice")).toBeInTheDocument();
     expect(screen.getByTestId("settings-perf-parallel")).toBeInTheDocument();
   });
@@ -98,18 +103,18 @@ describe("App advanced panel integration", () => {
   it("format radios set the wizard audio format", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByTestId("advanced-toggle"));
-    const m4b = screen.getByTestId("wizard-format-m4b");
+    await user.click(screen.getByTestId("sidebar-nav-advanced"));
+    const m4b = await screen.findByTestId("wizard-format-m4b");
     expect(m4b).toHaveAttribute("aria-checked", "true");
     await user.click(screen.getByTestId("wizard-format-mp3"));
     expect(screen.getByTestId("wizard-format-mp3")).toHaveAttribute("aria-checked", "true");
     expect(m4b).toHaveAttribute("aria-checked", "false");
   });
 
-  it("filters-updated event from advanced filters keeps the panel open (integration)", async () => {
+  it("filters-updated event from advanced filters keeps the page shown (integration)", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByTestId("advanced-toggle"));
+    await user.click(screen.getByTestId("sidebar-nav-advanced"));
     const content = await screen.findByTestId("advanced-content");
     await waitFor(() => {
       expect(content.querySelector('[data-testid="filter-input"]')).not.toBeNull();
@@ -126,7 +131,7 @@ describe("App advanced panel integration", () => {
   it("chapter list chunk hidden without a selected novel", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByTestId("advanced-toggle"));
+    await user.click(screen.getByTestId("sidebar-nav-advanced"));
     expect(await screen.findByTestId("advanced-content")).toBeInTheDocument();
     expect(screen.queryByTestId("advanced-chapters")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chapter-list-toggle")).not.toBeInTheDocument();

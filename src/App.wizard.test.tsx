@@ -263,9 +263,12 @@ describe("App wizard — single Start orchestration", () => {
     expect(screen.queryByTestId("wizard-stop")).toBeNull();
 
     await user.click(screen.getByTestId("queue-add-0"));
+    await user.click(screen.getByTestId("sidebar-nav-queue"));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toBeInTheDocument());
     await user.click(screen.getByTestId("queue-convert"));
 
+    // Start/Stop live on the Convert page; the running batch is shown on Queue.
+    await user.click(screen.getByTestId("sidebar-nav-convert"));
     const stop = await screen.findByTestId("wizard-stop");
     expect(stop).toBeInTheDocument();
     // the same Start must not be re-enterable while the batch holds the sidecar

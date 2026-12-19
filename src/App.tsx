@@ -27,6 +27,7 @@ import { useGlobalKeys } from "./hooks/useGlobalKeys";
 import { selectedUrlsForFetch as urlsForFetch } from "./lib/selection";
 
 type NavIconName = "convert" | "library" | "queue" | "advanced" | "settings";
+type NavKey = NavIconName;
 
 function NavIcon({ name }: { name: NavIconName }): JSX.Element {
   const common = {
@@ -419,8 +420,10 @@ export default function App(): JSX.Element {
   const [audioWanted, setAudioWanted] = useState(true);
   const [audioFormat, setAudioFormat] = useState<AudioFormat>("m4b");
   const [outputDir, setOutputDir] = useState<string>("");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [activeNav, setActiveNav] = useState<"convert" | "library" | "queue" | "advanced" | "settings">("convert");
+  const [activeNav, setActiveNav] = useState<NavKey>("convert");
+  // Pages are mounted on first visit and then kept alive (hidden), so a build
+  // that runs on one page keeps its progress/logs while another page is shown.
+  const [visitedNav, setVisitedNav] = useState<Set<NavKey>>(() => new Set<NavKey>(["convert"]));
   const [epubTouched, setEpubTouched] = useState(false);
   const [audioTouched, setAudioTouched] = useState(false);
   const [phase, setPhase] = useState<"idle" | "fetching" | "epub" | "audio">("idle");
@@ -639,6 +642,9 @@ export default function App(): JSX.Element {
     // Mount the Audiobook section early so its imperative ref exists by the
     // time the audio phase starts (it is the builder for audio results).
     if (audioWanted) setAudioTouched(true);
+    // The Queue page owns the live progress and the results; flip to it so the
+    // user sees the fetch/build the moment it starts.
+    navTo("queue");
     setPhase("fetching");
     const okFetch = await startFetcher({ urls, novelUrl: selectedUrl ?? undefined, from: lo, to: hi });
     if (!okFetch) {
@@ -784,23 +790,10 @@ export default function App(): JSX.Element {
     }
   };
 
-  const scrollToSection = (id: string): void => {
-    document.getElementById(id)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  };
-
-  const navTo = (key: "convert" | "library" | "queue" | "advanced" | "settings"): void => {
+  // Tabs are pages, not scroll anchors: switching swaps the visible page.
+  const navTo = (key: NavKey): void => {
     setActiveNav(key);
-    if (key === "convert") {
-      scrollToSection("section-convert");
-    } else if (key === "library") {
-      scrollToSection("library-panel");
-    } else if (key === "queue") {
-      scrollToSection(queue.length > 0 || queueOutcomes.length > 0 ? "queue-panel" : "section-fetcher-queue");
-    } else {
-      setAdvancedOpen(true);
-      if (key === "settings") window.setTimeout(() => scrollToSection("section-settings"), 0);
-      else scrollToSection("section-advanced");
-    }
+    setVisitedNav((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
   };
 
   const busy = jobRunning || queueRunning;
@@ -820,6 +813,14 @@ export default function App(): JSX.Element {
     },
     { key: "advanced", label: t("nav.advanced") as string, testid: "sidebar-nav-advanced" },
   ];
+
+  const navTitle: Record<NavKey, string> = {
+    convert: t("nav.convert") as string,
+    library: t("nav.library") as string,
+    queue: t("nav.queue") as string,
+    advanced: t("nav.advanced") as string,
+    settings: t("settings.gear") as string,
+  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
@@ -909,9 +910,13 @@ export default function App(): JSX.Element {
           style={{ WebkitAppRegion: "drag" } as unknown as React.CSSProperties}
         >
           <div data-tauri-drag-region>
-            <h1 className="text-display font-semibold tracking-tight">{t("nav.convert")}</h1>
+            <h1 className="text-display font-semibold tracking-tight" data-testid="page-title">
+              {navTitle[activeNav]}
+            </h1>
             <p className="mt-1 text-body-sm text-muted-foreground">
-              {t("app.subtitle")} — {t("find.hint")}
+              {activeNav === "convert"
+                ? `${t("app.subtitle")} — ${t("find.hint")}`
+                : t(`nav.subtitle.${activeNav}`)}
             </p>
           </div>
           <div className="flex items-center gap-2" style={{ WebkitAppRegion: "no-drag" } as unknown as React.CSSProperties}>
@@ -981,8 +986,10 @@ export default function App(): JSX.Element {
         <UpdaterBanner />
         <RuntimeBanner />
 
-        {/* Find surface — FindInput + ResultsTable per spec 1.3 */}
-        <section id="section-convert" className="mt-2">
+        {/* Convert page — search, results, wizard */}
+        {visitedNav.has("convert") ? (
+        <section id="section-convert" hidden={activeNav !== "convert"} data-testid="page-convert">
+
           <div>
             <FindInput value={query} onChange={setQuery} searching={searching} />
             <SearchHistory
@@ -1067,31 +1074,7 @@ export default function App(): JSX.Element {
               </div>
             </div>
           ) : null}
-
-          {/* The library — the audiobooks that were produced */}
-          <LibraryPanel
-            entries={library}
-            onOpen={(path) => {
-              void openPath(path).catch(() => {
-                // the file may have been moved — the panel stays as it is
-              });
-            }}
-            onRemove={handleLibraryRemove}
-          />
-
-          {/* Batch queue — several novels converted one after another */}
-          <QueuePanel
-            items={queue}
-            outcomes={queueOutcomes}
-            running={queueRunning}
-            progress={queueProgress}
-            onRemove={handleQueueRemove}
-            onClear={handleQueueClear}
-            onConvert={() => void handleQueueConvert()}
-            onStop={handleQueueStop}
-          />
-
-          {/* error toast inline */}
+{/* error toast inline */}
           {error ? (
             <div
               role="alert"
@@ -1183,10 +1166,58 @@ export default function App(): JSX.Element {
             </div>
           ) : null}
         </section>
+        ) : null}
 
-        {/* Chapter list + detail moved into the Advanced panel below */}
+        {/* Library page */}
+        {visitedNav.has("library") ? (
+        <section id="page-library" hidden={activeNav !== "library"} data-testid="page-library">
+{/* The library — the audiobooks that were produced */}
+          <LibraryPanel
+            entries={library}
+            onOpen={(path) => {
+              void openPath(path).catch(() => {
+                // the file may have been moved — the panel stays as it is
+              });
+            }}
+            onRemove={handleLibraryRemove}
+          />
+        </section>
+        ) : null}
 
-        {/* Fetcher Queue — AD-6 live bus, expanded per-chapter + per-part (Story 4.1) */}
+        {/* Queue page — batch queue, live progress, results */}
+        {visitedNav.has("queue") ? (
+        <section id="page-queue" hidden={activeNav !== "queue"} data-testid="page-queue">
+{/* Batch queue — several novels converted one after another */}
+          <QueuePanel
+            items={queue}
+            outcomes={queueOutcomes}
+            running={queueRunning}
+            progress={queueProgress}
+            onRemove={handleQueueRemove}
+            onClear={handleQueueClear}
+            onConvert={() => void handleQueueConvert()}
+            onStop={handleQueueStop}
+          />
+          {/* The Convert page starts a job; the Queue page is where its
+              progress lives, so the Stop must be reachable here too. */}
+          {busy && !queueRunning ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                data-testid="page-queue-stop"
+                onClick={handleStopAll}
+                className="rounded-md border border-destructive/40 bg-card px-3 py-1.5 text-body hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {t("wizard.stop")}
+              </button>
+              {phase !== "idle" ? (
+                <span data-testid="page-queue-phase" className="text-body-sm text-muted-foreground" role="status" aria-live="polite">
+                  {t(`wizard.phase.${phase}`)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+{/* Fetcher Queue — AD-6 live bus, expanded per-chapter + per-part (Story 4.1) */}
         {hasSelectedUrl && !chapterLoading ? (
           <>
             <div id="section-fetcher-queue" className="mt-4 flex flex-wrap items-center gap-2">
@@ -1221,8 +1252,7 @@ export default function App(): JSX.Element {
             <div ref={logPaneRef} data-testid="legacy-log-pane-ref" className="hidden" aria-hidden="true" />
           </>
         ) : null}
-
-        {/* Result — Story 2.4 EPUB assembly + epubcheck (shown once started) */}
+{/* Result — Story 2.4 EPUB assembly + epubcheck (shown once started) */}
         {epubTouched || epubBuilding || epubResult || epubError ? (
           <div className="mt-6">
             <Result
@@ -1237,8 +1267,7 @@ export default function App(): JSX.Element {
             />
           </div>
         ) : null}
-
-        {/* Audiobook — Step 7: MP3/M4B/M4A from the same fetched cache */}
+{/* Audiobook — Step 7: MP3/M4B/M4A from the same fetched cache */}
         {audioTouched || audioBuilding ? (
           <div className="mt-6">
             <Audiobook
@@ -1262,29 +1291,14 @@ export default function App(): JSX.Element {
             />
           </div>
         ) : null}
+        </section>
+        ) : null}
 
-        {/* Advanced — power options behind a collapsible arrow */}
-        <section
-          id="section-advanced"
-          className="mt-6 rounded-lg border bg-card shadow-sm"
-          aria-label={t("wizard.advanced") as string}
-          data-testid="advanced-section"
-        >
-          <button
-            type="button"
-            data-testid="advanced-toggle"
-            aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen((v) => !v)}
-            className="flex w-full items-center justify-between rounded-lg px-6 py-4 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span className="text-heading font-semibold">{t("wizard.advanced")}</span>
-            <span aria-hidden="true" className="text-muted-foreground">
-              {advancedOpen ? "▾" : "▸"}
-            </span>
-          </button>
-          {advancedOpen ? (
-            <div className="space-y-6 border-t px-6 py-4" data-testid="advanced-content">
-              {/* Audiobook format (consumed by the wizard Start) */}
+        {/* Advanced page — format, filters, chapter detail */}
+        {visitedNav.has("advanced") ? (
+        <section id="section-advanced" hidden={activeNav !== "advanced"} data-testid="page-advanced">
+          <div className="space-y-6" data-testid="advanced-content">
+{/* Audiobook format (consumed by the wizard Start) */}
               <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label={t("wizard.formatLabel") as string}>
                 <span className="text-body-sm font-medium">{t("wizard.formatLabel")}:</span>
                 {(["mp3", "m4b", "m4a"] as const).map((f) => (
@@ -1303,13 +1317,7 @@ export default function App(): JSX.Element {
                   </button>
                 ))}
               </div>
-
-              {/* Settings form (same store keys as the modal variant) */}
-              <div id="section-settings">
-                <Settings open={advancedOpen} onClose={() => {}} variant="inline" />
-              </div>
-
-              {/* Filters — Story 2.3 plain+regex gate */}
+{/* Filters — Story 2.3 plain+regex gate */}
               <Filters />
 
               {/* Chapter detail — spec 1.4 */}
@@ -1419,9 +1427,19 @@ export default function App(): JSX.Element {
                   ) : null}
                 </div>
               ) : null}
-            </div>
-          ) : null}
+          </div>
         </section>
+        ) : null}
+
+        {/* Settings page */}
+        {visitedNav.has("settings") ? (
+        <section id="page-settings" hidden={activeNav !== "settings"} data-testid="page-settings">
+{/* Settings form (same store keys as the modal variant) */}
+              <div id="section-settings" data-testid="settings-page">
+                <Settings open={true} onClose={() => {}} variant="inline" />
+              </div>
+        </section>
+        ) : null}
 
          {previewChapter ? (
            <Preview
