@@ -713,7 +713,7 @@ def test_speak_delegation_parity(monkeypatch, tmp_path):
         called["tts"] = (text, output_path, voice, retries, rate)
         Path(output_path).write_text("ok", encoding="utf-8")
 
-    async def fake_core_run(jobs, voice, parallel, retries, rate=None, adaptive=False, parallel_max=None, engine="edge", local_voice=None):
+    async def fake_core_run(jobs, voice, parallel, retries, rate=None, adaptive=False, parallel_max=None, engine="edge", local_voice=None, on_part_status=None):
         called["run"] = (jobs, voice, parallel, retries, rate, adaptive, engine, local_voice)
 
     monkeypatch.setattr(core_mod, "tts_text_to_mp3", fake_core_tts)
@@ -1729,10 +1729,10 @@ def test_convert_wiring(tmp_path, monkeypatch):
         jobs = []
         return plans, jobs
 
-    async def fake_run_jobs(jobs, voice, parallel, retries, rate=None, engine="edge", local_voice=None):
+    async def fake_run_jobs(jobs, voice, parallel, retries, rate=None, engine="edge", local_voice=None, on_part_status=None):
         called["run_jobs"] = (voice, parallel, retries, len(jobs), rate, engine, local_voice)
 
-    def fake_finalize(plans, keep_parts, normalize_audio=False, trim_silence=False):
+    def fake_finalize(plans, keep_parts, normalize_audio=False, trim_silence=False, on_log=None, remove_empty_parts_dir=True):
         called["finalize"] = (len(plans), keep_parts)
         return [(36, "Ch36", "/tmp/036_Ch36.mp3"), (37, "Ch37", "/tmp/037_Ch37.mp3")]
 

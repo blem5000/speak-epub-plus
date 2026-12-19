@@ -340,7 +340,7 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
         prevRef.current["audioBitrate"] = bitrateVal;
         // TTS engine + local voice
         const engRaw = typeof data.engine === "string" ? (data.engine as string).trim().toLowerCase() : "auto";
-        const engVal = ["auto", "edge", "local"].includes(engRaw) ? engRaw : "auto";
+        const engVal = ["auto", "edge", "local", "kokoro"].includes(engRaw) ? engRaw : "auto";
         setEngine(engVal);
         prevRef.current["engine"] = engVal;
         const lvVal = typeof data.localVoice === "string" ? (data.localVoice as string).trim() : "";
@@ -1045,102 +1045,318 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
             <p className="text-body-sm text-muted-foreground">...</p>
           ) : (
             <>
-              {/* Audio */}
+              {/* TTS engine: pick the engine first, then only its options */}
+              <section className="rounded-lg border bg-card p-6 shadow-sm" aria-label={t("settings.engine.title") as string}>
+                <h3 className="text-heading font-semibold">{t("settings.engine.title")}</h3>
+                <div className="mt-4 space-y-4">
+                  <div className="flex flex-col gap-2">
+                    <span className="text-body-sm font-medium">{t("settings.engine.label")}</span>
+                    <div className="flex flex-wrap gap-2" role="group" aria-label={t("settings.engine.label") as string}>
+                      {(["auto", "edge", "local", "kokoro"] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          data-testid={`settings-engine-${opt}`}
+                          onClick={() => handleEngineChange(opt)}
+                          aria-pressed={engine === opt}
+                          disabled={(opt === "local" && !piperAvailable) || (opt === "kokoro" && !kokoroAvailable)}
+                          className={`h-9 rounded-md border px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
+                            engine === opt
+                              ? "border-accent bg-accent/10 font-medium text-accent"
+                              : "border-input bg-card text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {t(`settings.engine.${opt}`)}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-body-sm text-muted-foreground">{t("settings.engine.helper")}</span>
+                  </div>
+
+                  {(engine === "auto" || engine === "edge") && (
+                    <div className="space-y-4 border-t pt-4" data-testid="settings-engine-options-edge">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-body-sm font-medium">{t("settings.voice.label")}</span>
+                        <input
+                          data-testid="settings-audio-voice"
+                          list="edge-voice-catalog"
+                          value={voice}
+                          onChange={handleVoiceChange}
+                          onBlur={handleVoiceBlur}
+                          placeholder="pl-PL-ZofiaNeural"
+                          autoComplete="off"
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                        <datalist id="edge-voice-catalog">
+                          {edgeVoices.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.friendlyName} · {v.locale}
+                            </option>
+                          ))}
+                        </datalist>
+                        <span className="text-body-sm text-muted-foreground" data-testid="settings-voice-hint">
+                          {edgeVoicesFailed
+                            ? (t("settings.voice.catalogueError") as string)
+                            : edgeVoices.length
+                              ? `${t("settings.voice.catalogue") as string}: ${edgeVoices.length} · ${
+                                  selectedVoiceHint
+                                }`
+                              : (t("settings.helper.voice") as string)}
+                        </span>
+                      </label>
+
+                      <div className="flex items-end justify-between gap-3">
+                        <button
+                          type="button"
+                          data-testid="settings-sample-play"
+                          disabled={sampleBusy}
+                          onClick={() => void handlePlaySample()}
+                          className="h-9 shrink-0 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {sampleBusy
+                            ? (t("settings.sample.loading") as string)
+                            : samplePlaying
+                              ? (t("settings.sample.stop") as string)
+                              : (t("settings.sample.play") as string)}
+                        </button>
+                        {sampleError ? (
+                          <span data-testid="settings-sample-error" className="text-body-sm text-red-600">
+                            {sampleError}
+                          </span>
+                        ) : null}
+                        <audio
+                          ref={previewAudioRef}
+                          data-testid="settings-sample-player"
+                          hidden={true}
+                          onPlay={() => setSamplePlaying(true)}
+                          onPause={() => setSamplePlaying(false)}
+                          onEnded={() => setSamplePlaying(false)}
+                        />
+                      </div>
+
+                      <label className="flex flex-col gap-1">
+                        <span className="text-body-sm font-medium">{t("settings.audio.dialogue")}</span>
+                        <select
+                          data-testid="settings-audio-dialogue"
+                          value={isDialogueCustom ? "custom" : dialogueVoice === "" ? "none" : dialogueVoice}
+                          onChange={(e) => void handleDialogueVoiceChange(e)}
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <option value="none">{t("settings.audio.dialogueNone")}</option>
+                          {VOICE_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                          <option value="custom">{t("settings.scrape.custom")}</option>
+                        </select>
+                        <span className="text-body-sm text-muted-foreground">{t("settings.helper.dialogue")}</span>
+                      </label>
+                      {isDialogueCustom ? (
+                        <label className="flex flex-col gap-1">
+                          <span className="text-body-sm font-medium">{t("settings.scrape.custom")}</span>
+                          <input
+                            data-testid="settings-audio-dialogue-custom"
+                            value={dialogueCustom}
+                            placeholder="pl-PL-MarekNeural"
+                            onChange={(e) => setDialogueCustom(e.target.value)}
+                            onBlur={handleDialogueCustomBlur}
+                            className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          />
+                        </label>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {(engine === "auto" || engine === "local") && (
+                    <div className="space-y-4 border-t pt-4" data-testid="settings-engine-options-local">
+                      <span className="text-body-sm font-medium">{t("settings.localVoice.label")}</span>
+                      {!piperAvailable && (
+                        <div className="flex flex-col gap-2">
+                          <span data-testid="settings-engine-nopiper" className="text-body-sm text-muted-foreground">
+                            {t("settings.engine.noPiper")}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="settings-engine-install"
+                            disabled={engineBusy}
+                            onClick={() => void handleEnsureLocalEngine()}
+                            className="h-9 w-fit rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {engineBusy ? t("settings.engine.installing") : t("settings.engine.install")}
+                          </button>
+                        </div>
+                      )}
+                      <label className="flex flex-col gap-1">
+                        <input
+                          data-testid="settings-local-voice"
+                          list="piper-voice-catalog"
+                          value={localVoice}
+                          onChange={handleLocalVoiceChange}
+                          onBlur={handleLocalVoiceBlur}
+                          placeholder={defaultLocalVoice}
+                          autoComplete="off"
+                          aria-label={t("settings.localVoice.label") as string}
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                        <datalist id="piper-voice-catalog">
+                          {visibleLocalVoices.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {`${v.name} · ${v.language} · ${v.quality} · ${v.sizeMb} MB${v.downloaded ? " ✓" : ""}`}
+                            </option>
+                          ))}
+                        </datalist>
+                        <span className="text-body-sm text-muted-foreground" data-testid="settings-local-voice-hint">
+                          {localVoiceCatalog.length
+                            ? `${t("settings.localVoice.catalogue") as string}: ${localVoiceCatalog.length}${
+                                highOnly ? ` (${visibleLocalVoices.length} ${t("settings.localVoice.highOnly") as string})` : ""
+                              }${selectedLocalVoiceHint ? ` · ${selectedLocalVoiceHint}` : ""}`
+                            : (t("settings.localVoice.helper") as string)}
+                        </span>
+                        <label className="mt-1 flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            data-testid="settings-local-high-only"
+                            checked={highOnly}
+                            onChange={(e) => {
+                              setHighOnly(e.target.checked);
+                              try {
+                                window.localStorage.setItem(
+                                  "speak-epub:localVoiceHighOnly",
+                                  e.target.checked ? "1" : "0"
+                                );
+                              } catch {
+                                // storage unavailable (private mode) — the filter
+                                // still works for this session
+                              }
+                            }}
+                            className="h-4 w-4 accent-[var(--accent)]"
+                          />
+                          <span className="text-body-sm">{t("settings.localVoice.highOnlyLabel")}</span>
+                        </label>
+                      </label>
+                      <label className="mt-1 flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          data-testid="settings-local-cuda"
+                          checked={localCuda}
+                          onChange={(e) => void handleLocalCudaChange(e.target.checked)}
+                          className="h-4 w-4 accent-[var(--accent)]"
+                        />
+                        <span className="text-body-sm">{t("settings.localVoice.cuda")}</span>
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          data-testid="settings-local-download"
+                          disabled={localBusy || !piperAvailable}
+                          onClick={() => void handleDownloadLocalVoice()}
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {localBusy ? t("settings.localVoice.downloading") : t("settings.localVoice.download")}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="settings-local-redownload"
+                          disabled={localBusy || !piperAvailable}
+                          onClick={() => void handleRedownloadLocalVoice()}
+                          title={t("settings.localVoice.redownloadTitle") as string}
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {t("settings.localVoice.redownload")}
+                        </button>
+                        <span data-testid="settings-local-status" className="text-body-sm text-muted-foreground">
+                          {localMsg || (localVoiceList.find((v) => v.id === (localVoice || defaultLocalVoice))?.downloaded
+                            ? t("settings.localVoice.ready")
+                            : t("settings.localVoice.notDownloaded"))}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {(engine === "auto" || engine === "kokoro") && (
+                    <div className="space-y-4 border-t pt-4" data-testid="settings-kokoro">
+                      <div>
+                        <h4 className="text-body font-semibold">{t("settings.kokoro.title")}</h4>
+                        <p className="mt-1 text-body-sm text-muted-foreground">{t("settings.kokoro.helper")}</p>
+                      </div>
+
+                      {!kokoroAvailable && (
+                        <div className="flex flex-col gap-2">
+                          <span data-testid="settings-kokoro-noengine" className="text-body-sm text-muted-foreground">
+                            {t("settings.kokoro.noEngine")}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="settings-kokoro-install-engine"
+                            disabled={kokoroBusy}
+                            onClick={() => void handleEnsureKokoro()}
+                            className="h-9 w-fit rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {kokoroBusy ? t("settings.kokoro.installing") : t("settings.kokoro.installEngine")}
+                          </button>
+                        </div>
+                      )}
+
+                      <label className="flex flex-col gap-1">
+                        <span className="text-body-sm font-medium">{t("settings.kokoro.voice")}</span>
+                        <select
+                          data-testid="settings-kokoro-voice"
+                          value={kokoroVoice || defaultKokoroVoice}
+                          onChange={(e) => handleKokoroVoiceChange(e.target.value)}
+                          disabled={!kokoroAvailable}
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {(kokoroVoiceList.length
+                            ? kokoroVoiceList
+                            : [{ id: defaultKokoroVoice, lang: "", gender: "", accent: "", note: "", downloaded: false }]
+                          ).map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {`${v.id}${v.accent ? ` · ${v.accent}` : ""}${v.note ? ` · ${v.note}` : ""}`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          data-testid="settings-kokoro-download"
+                          disabled={kokoroBusy || !kokoroAvailable}
+                          onClick={() => void handleDownloadKokoroModel(false)}
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {kokoroBusy ? t("settings.kokoro.downloading") : t("settings.kokoro.downloadModel")}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="settings-kokoro-redownload"
+                          disabled={kokoroBusy || !kokoroAvailable}
+                          onClick={() => void handleDownloadKokoroModel(true)}
+                          className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {t("settings.kokoro.redownload")}
+                        </button>
+                        <span data-testid="settings-kokoro-status" className="text-body-sm text-muted-foreground">
+                          {kokoroMsg ||
+                            (kokoroReady
+                              ? t("settings.kokoro.ready")
+                              : kokoroModelReady
+                                ? t("settings.kokoro.engineMissing")
+                                : t("settings.kokoro.notDownloaded"))}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Audio — options shared by every engine */}
               <section className="rounded-lg border bg-card p-6 shadow-sm" aria-label={t("settings.audio.title") as string}>
                 <h3 className="text-heading font-semibold">{t("settings.audio.title")}</h3>
 
                 <div className="mt-4 space-y-4">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-body-sm font-medium">{t("settings.audio.voice")}</span>
-                    <input
-                      data-testid="settings-audio-voice"
-                      list="edge-voice-catalog"
-                      value={voice}
-                      onChange={handleVoiceChange}
-                      onBlur={handleVoiceBlur}
-                      placeholder="pl-PL-ZofiaNeural"
-                      autoComplete="off"
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                    <datalist id="edge-voice-catalog">
-                      {edgeVoices.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.friendlyName} · {v.locale}
-                        </option>
-                      ))}
-                    </datalist>
-                    <span className="text-body-sm text-muted-foreground" data-testid="settings-voice-hint">
-                      {edgeVoicesFailed
-                        ? (t("settings.voice.catalogueError") as string)
-                        : edgeVoices.length
-                          ? `${t("settings.voice.catalogue") as string}: ${edgeVoices.length} · ${
-                              selectedVoiceHint
-                            }`
-                          : (t("settings.helper.voice") as string)}
-                    </span>
-                  </label>
-
-                  <div className="flex items-end justify-between gap-3">
-                    <button
-                      type="button"
-                      data-testid="settings-sample-play"
-                      disabled={sampleBusy}
-                      onClick={() => void handlePlaySample()}
-                      className="h-9 shrink-0 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {sampleBusy
-                        ? (t("settings.sample.loading") as string)
-                        : samplePlaying
-                          ? (t("settings.sample.stop") as string)
-                          : (t("settings.sample.play") as string)}
-                    </button>
-                    {sampleError ? (
-                      <span data-testid="settings-sample-error" className="text-body-sm text-red-600">
-                        {sampleError}
-                      </span>
-                    ) : null}
-                    <audio
-                      ref={previewAudioRef}
-                      data-testid="settings-sample-player"
-                      hidden={true}
-                      onPlay={() => setSamplePlaying(true)}
-                      onPause={() => setSamplePlaying(false)}
-                      onEnded={() => setSamplePlaying(false)}
-                    />
-                  </div>
-
-                  <label className="flex flex-col gap-1">
-                    <span className="text-body-sm font-medium">{t("settings.audio.dialogue")}</span>
-                    <select
-                      data-testid="settings-audio-dialogue"
-                      value={isDialogueCustom ? "custom" : dialogueVoice === "" ? "none" : dialogueVoice}
-                      onChange={(e) => void handleDialogueVoiceChange(e)}
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <option value="none">{t("settings.audio.dialogueNone")}</option>
-                      {VOICE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                      <option value="custom">{t("settings.scrape.custom")}</option>
-                    </select>
-                    <span className="text-body-sm text-muted-foreground">{t("settings.helper.dialogue")}</span>
-                  </label>
-                  {isDialogueCustom ? (
-                    <label className="flex flex-col gap-1">
-                      <span className="text-body-sm font-medium">{t("settings.scrape.custom")}</span>
-                      <input
-                        data-testid="settings-audio-dialogue-custom"
-                        value={dialogueCustom}
-                        placeholder="pl-PL-MarekNeural"
-                        onChange={(e) => setDialogueCustom(e.target.value)}
-                        onBlur={handleDialogueCustomBlur}
-                        className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      />
-                    </label>
-                  ) : null}
-
                   <div className="flex flex-col gap-2">
                     <span className="text-body-sm font-medium">{t("settings.audio.rate")}</span>
                     <div className="flex items-center gap-3">
@@ -1217,216 +1433,6 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
                     </span>
                     <span className="text-body-sm text-muted-foreground">{t("settings.helper.trim")}</span>
                   </label>
-                </div>
-              </section>
-
-              {/* TTS engine (local Piper) */}
-              <section className="rounded-lg border bg-card p-6 shadow-sm" aria-label={t("settings.engine.title") as string}>
-                <h3 className="text-heading font-semibold">{t("settings.engine.title")}</h3>
-                <div className="mt-4 space-y-4">
-                  <div className="flex flex-col gap-2">
-                    <span className="text-body-sm font-medium">{t("settings.engine.label")}</span>
-                    <div className="flex flex-wrap gap-2" role="group" aria-label={t("settings.engine.label") as string}>
-                      {(["auto", "edge", "local", "kokoro"] as const).map((opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          data-testid={`settings-engine-${opt}`}
-                          onClick={() => handleEngineChange(opt)}
-                          aria-pressed={engine === opt}
-                          disabled={(opt === "local" && !piperAvailable) || (opt === "kokoro" && !kokoroAvailable)}
-                          className={`h-9 rounded-md border px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 ${
-                            engine === opt
-                              ? "border-accent bg-accent/10 font-medium text-accent"
-                              : "border-input bg-card text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          {t(`settings.engine.${opt}`)}
-                        </button>
-                      ))}
-                    </div>
-                    <span className="text-body-sm text-muted-foreground">{t("settings.engine.helper")}</span>
-                    {!piperAvailable && (
-                      <div className="flex flex-col gap-2">
-                        <span data-testid="settings-engine-nopiper" className="text-body-sm text-muted-foreground">
-                          {t("settings.engine.noPiper")}
-                        </span>
-                        <button
-                          type="button"
-                          data-testid="settings-engine-install"
-                          disabled={engineBusy}
-                          onClick={() => void handleEnsureLocalEngine()}
-                          className="h-9 w-fit rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {engineBusy ? t("settings.engine.installing") : t("settings.engine.install")}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <label className="flex flex-col gap-1">
-                    <span className="text-body-sm font-medium">{t("settings.localVoice.label")}</span>
-                    <input
-                      data-testid="settings-local-voice"
-                      list="piper-voice-catalog"
-                      value={localVoice}
-                      onChange={handleLocalVoiceChange}
-                      onBlur={handleLocalVoiceBlur}
-                      placeholder={defaultLocalVoice}
-                      autoComplete="off"
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                    <datalist id="piper-voice-catalog">
-                      {visibleLocalVoices.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {`${v.name} · ${v.language} · ${v.quality} · ${v.sizeMb} MB${v.downloaded ? " ✓" : ""}`}
-                        </option>
-                      ))}
-                    </datalist>
-                    <span className="text-body-sm text-muted-foreground" data-testid="settings-local-voice-hint">
-                      {localVoiceCatalog.length
-                        ? `${t("settings.localVoice.catalogue") as string}: ${localVoiceCatalog.length}${
-                            highOnly ? ` (${visibleLocalVoices.length} ${t("settings.localVoice.highOnly") as string})` : ""
-                          }${selectedLocalVoiceHint ? ` · ${selectedLocalVoiceHint}` : ""}`
-                        : (t("settings.localVoice.helper") as string)}
-                    </span>
-                    <label className="mt-1 flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        data-testid="settings-local-high-only"
-                        checked={highOnly}
-                        onChange={(e) => {
-                          setHighOnly(e.target.checked);
-                          try {
-                            window.localStorage.setItem(
-                              "speak-epub:localVoiceHighOnly",
-                              e.target.checked ? "1" : "0"
-                            );
-                          } catch {
-                            // storage unavailable (private mode) — the filter
-                            // still works for this session
-                          }
-                        }}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                      <span className="text-body-sm">{t("settings.localVoice.highOnlyLabel")}</span>
-                    </label>
-                  </label>
-                    <label className="mt-1 flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        data-testid="settings-local-cuda"
-                        checked={localCuda}
-                        onChange={(e) => void handleLocalCudaChange(e.target.checked)}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                      <span className="text-body-sm">{t("settings.localVoice.cuda")}</span>
-                    </label>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      data-testid="settings-local-download"
-                      disabled={localBusy || !piperAvailable}
-                      onClick={() => void handleDownloadLocalVoice()}
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {localBusy ? t("settings.localVoice.downloading") : t("settings.localVoice.download")}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="settings-local-redownload"
-                      disabled={localBusy || !piperAvailable}
-                      onClick={() => void handleRedownloadLocalVoice()}
-                      title={t("settings.localVoice.redownloadTitle") as string}
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {t("settings.localVoice.redownload")}
-                    </button>
-                    <span data-testid="settings-local-status" className="text-body-sm text-muted-foreground">
-                      {localMsg || (localVoiceList.find((v) => v.id === (localVoice || defaultLocalVoice))?.downloaded
-                        ? t("settings.localVoice.ready")
-                        : t("settings.localVoice.notDownloaded"))}
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              {/* Kokoro — the higher-quality offline engine */}
-              <section
-                className="rounded-lg border bg-card p-6 shadow-sm"
-                aria-label={t("settings.kokoro.title") as string}
-                data-testid="settings-kokoro"
-              >
-                <h3 className="text-heading font-semibold">{t("settings.kokoro.title")}</h3>
-                <p className="mt-1 text-body-sm text-muted-foreground">{t("settings.kokoro.helper")}</p>
-
-                {!kokoroAvailable && (
-                  <div className="mt-4 flex flex-col gap-2">
-                    <span data-testid="settings-kokoro-noengine" className="text-body-sm text-muted-foreground">
-                      {t("settings.kokoro.noEngine")}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid="settings-kokoro-install-engine"
-                      disabled={kokoroBusy}
-                      onClick={() => void handleEnsureKokoro()}
-                      className="h-9 w-fit rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {kokoroBusy ? t("settings.kokoro.installing") : t("settings.kokoro.installEngine")}
-                    </button>
-                  </div>
-                )}
-
-                <div className="mt-4 space-y-4">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-body-sm font-medium">{t("settings.kokoro.voice")}</span>
-                    <select
-                      data-testid="settings-kokoro-voice"
-                      value={kokoroVoice || defaultKokoroVoice}
-                      onChange={(e) => handleKokoroVoiceChange(e.target.value)}
-                      disabled={!kokoroAvailable}
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {(kokoroVoiceList.length
-                        ? kokoroVoiceList
-                        : [{ id: defaultKokoroVoice, lang: "", gender: "", accent: "", note: "", downloaded: false }]
-                      ).map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {`${v.id}${v.accent ? ` · ${v.accent}` : ""}${v.note ? ` · ${v.note}` : ""}`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      data-testid="settings-kokoro-download"
-                      disabled={kokoroBusy || !kokoroAvailable}
-                      onClick={() => void handleDownloadKokoroModel(false)}
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {kokoroBusy ? t("settings.kokoro.downloading") : t("settings.kokoro.downloadModel")}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="settings-kokoro-redownload"
-                      disabled={kokoroBusy || !kokoroAvailable}
-                      onClick={() => void handleDownloadKokoroModel(true)}
-                      className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {t("settings.kokoro.redownload")}
-                    </button>
-                    <span data-testid="settings-kokoro-status" className="text-body-sm text-muted-foreground">
-                      {kokoroMsg ||
-                        (kokoroReady
-                          ? t("settings.kokoro.ready")
-                          : kokoroModelReady
-                            ? t("settings.kokoro.engineMissing")
-                            : t("settings.kokoro.notDownloaded"))}
-                    </span>
-                  </div>
                 </div>
               </section>
 

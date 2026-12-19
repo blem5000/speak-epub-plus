@@ -163,6 +163,45 @@ describe("Settings 4.2 — form + persist + i18n", () => {
     expect(screen.getByTestId("settings-engine-auto")).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("engine choice scopes the options: Kokoro hides Edge and Piper controls", async () => {
+    mockGetStore.mockResolvedValueOnce({ id: "1", result: { ...defaultStore(), engine: "kokoro" } });
+    render(<Settings open={true} onClose={vi.fn()} />);
+    await waitFor(() => expect(mockGetStore).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("settings-engine-kokoro")).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByTestId("settings-kokoro-voice")).toBeInTheDocument();
+    // Edge-only and Piper-only controls must not be shown for Kokoro
+    expect(screen.queryByTestId("settings-audio-voice")).toBeNull();
+    expect(screen.queryByTestId("settings-audio-dialogue")).toBeNull();
+    expect(screen.queryByTestId("settings-sample-play")).toBeNull();
+    expect(screen.queryByTestId("settings-local-voice")).toBeNull();
+    expect(screen.queryByTestId("settings-local-download")).toBeNull();
+    // shared audio options remain
+    expect(screen.getByTestId("settings-audio-rate")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-audio-bitrate")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-audio-normalize")).toBeInTheDocument();
+  });
+
+  it("switching engine swaps the visible option groups", async () => {
+    const user = userEvent.setup();
+    render(<Settings open={true} onClose={vi.fn()} />);
+    await waitFor(() => expect(mockGetStore).toHaveBeenCalled());
+    // auto shows every engine's options
+    expect(screen.getByTestId("settings-audio-voice")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-local-voice")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-kokoro-voice")).toBeInTheDocument();
+    await user.click(screen.getByTestId("settings-engine-edge"));
+    await waitFor(() => expect(screen.getByTestId("settings-engine-edge")).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByTestId("settings-audio-voice")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-audio-dialogue")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-local-voice")).toBeNull();
+    expect(screen.queryByTestId("settings-kokoro-voice")).toBeNull();
+    await user.click(screen.getByTestId("settings-engine-local"));
+    await waitFor(() => expect(screen.getByTestId("settings-engine-local")).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByTestId("settings-local-voice")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-audio-voice")).toBeNull();
+    expect(screen.queryByTestId("settings-kokoro-voice")).toBeNull();
+  });
+
   it("local voice select persists and download uses the selection", async () => {
     const user = userEvent.setup();
     render(<Settings open={true} onClose={vi.fn()} />);

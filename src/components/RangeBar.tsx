@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "@/i18n";
 import { clamp } from "@/lib/selection";
 
@@ -54,9 +54,17 @@ export default function RangeBar({
   // local string state to allow empty field while typing
   const [fromStr, setFromStr] = useState(String(from));
   const [toStr, setToStr] = useState(String(to));
+  const committedFromRef = useRef(from);
+  // quick-add (+N) accumulates from the start chapter, or from a manually
+  // edited end; null = next click starts from `from`
+  const quickBaseRef = useRef<number | null>(null);
 
   useEffect(() => {
     setFromStr(String(from));
+    if (committedFromRef.current !== from) {
+      committedFromRef.current = from;
+      quickBaseRef.current = null;
+    }
   }, [from]);
   useEffect(() => {
     setToStr(String(to));
@@ -83,25 +91,52 @@ export default function RangeBar({
     }
   };
 
+  const commitOne = (raw: string, fallback: number): number | null => {
+    if (raw === "") return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return null;
+    return clamp(n, 1, N);
+  };
+
   const commitFields = (): [number, number] | null => {
     // Commit each field independently: clamp to 1..N but NEVER swap.
     // The user types lower-then-higher across two fields; rewriting what
     // they just typed (93,30 → 30,93) is the bug. Order normalizes at
     // selection time (rangeToSet / positional slice handle inversion).
     if (!N) return null;
-    const commitOne = (raw: string, fallback: number): number | null => {
-      if (raw === "") return fallback;
-      const n = Number(raw);
-      if (!Number.isFinite(n)) return null;
-      return clamp(n, 1, N);
-    };
     const a = commitOne(fromStr, from);
     const b = commitOne(toStr, to);
     if (a === null || b === null) return null;
+    if (a !== committedFromRef.current) {
+      committedFromRef.current = a;
+      quickBaseRef.current = null;
+    } else {
+      quickBaseRef.current = b;
+    }
     onChangeRange(a, b);
     setFromStr(String(a));
     setToStr(String(b));
     return [a, b];
+  };
+
+  const handleQuickAdd = (delta: number | null): void => {
+    if (!N) return;
+    const fromNum = commitOne(fromStr, from);
+    if (fromNum === null) return;
+    if (fromNum !== committedFromRef.current) {
+      committedFromRef.current = fromNum;
+      quickBaseRef.current = null;
+    } else {
+      // an un-blurred typed To becomes the base of the addition
+      const toTyped = commitOne(toStr, to);
+      if (toTyped !== null && toTyped !== to) quickBaseRef.current = toTyped;
+    }
+    const base = quickBaseRef.current ?? fromNum;
+    const next = delta === null ? N : clamp(base + delta, 1, N);
+    quickBaseRef.current = next;
+    setFromStr(String(fromNum));
+    setToStr(String(next));
+    onChangeRange(fromNum, next);
   };
 
   const revertFields = (): void => {
@@ -139,9 +174,12 @@ export default function RangeBar({
       if (!Number.isFinite(base)) return;
       const v = clamp(Math.trunc(base) + delta, 1, N);
       if (isFrom) {
+        committedFromRef.current = v;
+        quickBaseRef.current = null;
         setFromStr(String(v));
         onChangeRange(v, to);
       } else {
+        quickBaseRef.current = v;
         setToStr(String(v));
         onChangeRange(from, v);
       }
@@ -214,6 +252,30 @@ export default function RangeBar({
           className="h-9 w-20 rounded-md border border-input bg-card px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
           aria-label={t("range.to")}
         />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1" role="group">
+        {[10, 25, 100].map((n) => (
+          <button
+            key={n}
+            type="button"
+            data-testid={`range-add-${n}`}
+            onClick={() => handleQuickAdd(n)}
+            disabled={disabled}
+            className="h-9 rounded-md border border-input bg-card px-2 text-body-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            +{n}
+          </button>
+        ))}
+        <button
+          type="button"
+          data-testid="range-to-end"
+          onClick={() => handleQuickAdd(null)}
+          disabled={disabled}
+          className="h-9 rounded-md border border-input bg-card px-2 text-body-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t("range.toEnd")}
+        </button>
       </div>
 
       <div className="flex items-center gap-2">

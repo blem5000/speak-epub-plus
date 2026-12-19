@@ -29,7 +29,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 try:  # the pronunciation dictionary is optional data (a missing file is fine)
     from core.userdata import apply_pronunciation, get_pronunciation
@@ -2189,6 +2189,7 @@ def finalize_chapter_audio(
     normalize_audio: bool = False,
     trim_silence: bool = False,
     on_log: Optional[Callable[[str], None]] = None,
+    remove_empty_parts_dir: bool = True,
 ) -> List[AudioEntry]:
     """Merge part files into per-chapter MP3s (or keep parts without ffmpeg).
 
@@ -2399,8 +2400,10 @@ def finalize_chapter_audio(
                     continue
             # fallback: if marker entries contain missing paths, already filtered; extend only existing
         _emit_chapter()
-    # Try to remove empty _parts folder (exact name match).
-    if not keep_parts:
+    # Try to remove empty _parts folder (exact name match). The pipelined
+    # caller disables this per chapter: later chapters' parts are still being
+    # written to _parts while chapter 1 is finalized.
+    if not keep_parts and remove_empty_parts_dir:
         part_dirs = sorted({str(Path(p).parent) for plan in plans for p in plan.part_paths if Path(p).parent.name == "_parts"})
         for part_dir in part_dirs:
             try:
@@ -2410,6 +2413,134 @@ def finalize_chapter_audio(
 
     audio_entries.sort(key=lambda x: (x[0], x[2]))
     return audio_entries
+
+
+async def run_tts_and_finalize(
+    plans: List[ChapterPlan],
+    jobs: List[PartJob],
+    run_tts: Callable[[Callable[[Dict[str, Any]], None]], Awaitable[None]],
+    finalize: Callable[..., List[AudioEntry]],
+    *,
+    keep_parts: bool,
+    normalize_audio: bool = False,
+    trim_silence: bool = False,
+    on_chapter_done: Optional[Callable[[int, int], None]] = None,
+    on_log: Optional[Callable[[str], None]] = None,
+) -> List[AudioEntry]:
+    """Run TTS and finalize each chapter as soon as its parts are done.
+
+    `finalize` (finalize_chapter_audio) merges/post-processes one chapter via
+    ffmpeg. It runs on a worker thread while the TTS pool keeps synthesizing
+    the remaining chapters, so chapter 1 is already an audiobook chapter while
+    chapter 2 is still downloading. Chapters with no queued jobs (resume) are
+    finalized immediately. `run_tts` receives the wrapped on_part_status
+    callback and must pass it to run_part_jobs.
+    """
+    plan_by_num = {plan.chapter_number: plan for plan in plans}
+    remaining: Dict[int, int] = {}
+    for job in jobs:
+        if job.chapter_number in plan_by_num:
+            remaining[job.chapter_number] = remaining.get(job.chapter_number, 0) + 1
+
+    queue: "asyncio.Queue[Optional[ChapterPlan]]" = asyncio.Queue()
+    enqueued: set = set()
+    entries: List[AudioEntry] = []
+    total = len(plans)
+    done = 0
+
+    def _enqueue(plan: ChapterPlan) -> None:
+        if plan.chapter_number not in enqueued:
+            enqueued.add(plan.chapter_number)
+            queue.put_nowait(plan)
+
+    for plan in plans:
+        if not remaining.get(plan.chapter_number):
+            _enqueue(plan)
+
+    def _on_status() -> Callable[[Dict[str, Any]], None]:
+        def _cb(payload: Dict[str, Any]) -> None:
+            try:
+                if isinstance(payload, dict) and payload.get("status") in ("done", "skipped"):
+                    num = int(payload.get("chapter_number"))
+                    left = remaining.get(num, 0)
+                    if left > 0:
+                        remaining[num] = left - 1
+                        if left == 1:
+                            plan = plan_by_num.get(num)
+                            if plan is not None:
+                                _enqueue(plan)
+            except Exception:
+                pass
+
+        return _cb
+
+    async def _worker() -> None:
+        nonlocal done
+        while True:
+            plan = await queue.get()
+            if plan is None:
+                return
+            got = await asyncio.to_thread(
+                finalize,
+                [plan],
+                keep_parts=keep_parts,
+                normalize_audio=normalize_audio,
+                trim_silence=trim_silence,
+                on_log=on_log,
+                remove_empty_parts_dir=False,
+            )
+            entries.extend(got or [])
+            done += 1
+            if on_chapter_done is not None:
+                try:
+                    on_chapter_done(done, total)
+                except Exception:
+                    pass
+
+    worker_task = asyncio.create_task(_worker())
+    tts_error: Optional[BaseException] = None
+    try:
+        await run_tts(_on_status())
+    except BaseException as exc:
+        tts_error = exc
+    if tts_error is not None:
+        # stop after the chapter already being finalized: no new ffmpeg work
+        # may outlive the build lock
+        while True:
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+    else:
+        # runners that never emit part statuses (legacy/mocks) still get every
+        # chapter finalized once TTS returns
+        for plan in plans:
+            _enqueue(plan)
+    if not worker_task.done():
+        queue.put_nowait(None)
+    try:
+        await worker_task
+    except BaseException:
+        if tts_error is None:
+            raise
+    if tts_error is not None:
+        raise tts_error
+    if not keep_parts:
+        part_dirs = sorted(
+            {
+                str(Path(p).parent)
+                for plan in plans
+                for p in plan.part_paths
+                if Path(p).parent.name == "_parts"
+            }
+        )
+        for part_dir in part_dirs:
+            try:
+                os.rmdir(part_dir)
+            except OSError:
+                pass
+    entries.sort(key=lambda x: (x[0], x[2]))
+    return entries
 
 
 def _parse_audio_bitrate(value: Any, default: str = "48k") -> str:
@@ -2673,5 +2804,6 @@ __all__ = [
     "probe_duration_ms",
     "escape_ffmeta",
     "finalize_chapter_audio",
+    "run_tts_and_finalize",
     "build_m4b",
 ]

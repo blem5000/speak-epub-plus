@@ -191,6 +191,60 @@ def test_merge_phase_events(tmp_path):
     assert [(p["done"], p["total"]) for p in merging] == [(1, 2), (2, 2)]
 
 
+def test_first_chapter_finalized_while_later_chapter_is_still_downloading(tmp_path):
+    """Pipeline: chapter 1 is merged into its chapter file before chapter 2's
+    TTS finishes, instead of waiting for the whole TTS queue."""
+    import asyncio
+    import threading
+
+    _seed(tmp_path, CH1, "Chapter 1", "Short text one.")
+    _seed(tmp_path, CH2, "Chapter 2", "Short text two.")
+    order = []
+    ch1_finalized = threading.Event()
+    seen_statuses = []
+
+    def _fake_finalize(plans, keep_parts, on_chapter=None, normalize_audio=False,
+                       trim_silence=False, on_log=None, remove_empty_parts_dir=True):
+        plan = plans[0]
+        assert remove_empty_parts_dir is False  # TTS may still write _parts
+        order.append(("finalize", plan.chapter_number))
+        if plan.chapter_number == 1:
+            ch1_finalized.set()
+        return [(plan.chapter_number, plan.title, plan.chapter_mp3)]
+
+    async def _slow_runner(jobs, voice, parallel, retries, on_part_status=None, on_log=None,
+                           on_progress=None, rate=None, adaptive=False, parallel_max=None,
+                           engine="edge", local_voice=None, kokoro_voice=None, resume_lock=None):
+        for j in jobs:
+            if j.chapter_number == 2:
+                for _ in range(500):
+                    if ch1_finalized.is_set():
+                        break
+                    await asyncio.sleep(0.01)
+                order.append(("tts_done", 2))
+            Path(j.output_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(j.output_path).write_bytes(b"FAKEMP3" * 100)
+            if on_part_status:
+                on_part_status({"chapter_number": j.chapter_number, "part_number": j.part_number,
+                                "part_count": j.part_count, "is_final_chapter_file": j.is_final_chapter_file,
+                                "status": "done"})
+
+    with patch("core.audio.run_part_jobs", side_effect=_slow_runner), patch(
+        "core.audio.finalize_chapter_audio", side_effect=_fake_finalize
+    ):
+        res = build_audio(
+            "https://www.novelphoenix.com/novel/123", from_idx=1, to_idx=2,
+            title="T", output_dir=tmp_path / "out", cache_dir=tmp_path,
+            chapter_urls=[CH1, CH2], audio_format="mp3",
+            on_part_status=lambda p: seen_statuses.append(dict(p)),
+        )
+    assert ("finalize", 1) in order
+    assert order.index(("finalize", 1)) < order.index(("tts_done", 2))
+    assert res["chapter_count"] == 2
+    # the caller's on_part_status still receives every part event
+    assert sorted(p["chapter_number"] for p in seen_statuses) == [1, 2]
+
+
 class TestBuildAudioWiring:
     """The build_audio -> tts wiring must be pinned (a silent regression here
     ships un-normalized audio, a missing cover or an ignored voice)."""
@@ -199,7 +253,7 @@ class TestBuildAudioWiring:
         _seed(tmp_path, CH1, "Chapter 1", "Short text one.")
         seen = {}
 
-        def _fake_finalize(plans, keep_parts, on_chapter=None, normalize_audio=False, trim_silence=False, on_log=None):
+        def _fake_finalize(plans, keep_parts, on_chapter=None, normalize_audio=False, trim_silence=False, on_log=None, remove_empty_parts_dir=True):
             seen["normalize"] = normalize_audio
             seen["trim"] = trim_silence
             return []

@@ -99,6 +99,7 @@ from core.tts import concat_mp3_files as _core_concat
 from core.tts import get_duration_ms as _core_dur
 from core.tts import escape_ffmeta as _core_escape
 from core.tts import finalize_chapter_audio as _core_finalize
+from core.tts import run_tts_and_finalize as _core_run_and_finalize
 from core.tts import build_m4b as _core_m4b
 from core.tts import resolve_output_dir as _core_resolve_out
 
@@ -235,16 +236,28 @@ async def run_part_jobs(
     rate: str | None = None,
     engine: str = "edge",
     local_voice: str | None = None,
+    on_part_status=None,
 ) -> None:
     # Delegates to core/tts.py — single source, no duplication (Story 3.2).
     # adaptive=True: concurrency self-tunes (grow on clean streaks, halve on retries).
     return await _core_run(
-        jobs, voice, parallel, retries, rate=rate, adaptive=True, engine=engine, local_voice=local_voice
+        jobs, voice, parallel, retries, rate=rate, adaptive=True, engine=engine, local_voice=local_voice,
+        on_part_status=on_part_status,
     )
 
 
-def finalize_chapter_audio(plans: list[ChapterPlan], keep_parts: bool, normalize_audio: bool = False, trim_silence: bool = False) -> list[AudioEntry]:
-    return _core_finalize(plans, keep_parts, normalize_audio=normalize_audio, trim_silence=trim_silence)
+def finalize_chapter_audio(
+    plans: list[ChapterPlan],
+    keep_parts: bool,
+    normalize_audio: bool = False,
+    trim_silence: bool = False,
+    on_log=None,
+    remove_empty_parts_dir: bool = True,
+) -> list[AudioEntry]:
+    return _core_finalize(
+        plans, keep_parts, normalize_audio=normalize_audio, trim_silence=trim_silence,
+        on_log=on_log, remove_empty_parts_dir=remove_empty_parts_dir,
+    )
 
 
 def build_m4b(output_dir: str, audio_entries: list[AudioEntry], book_title: str, ext: str = "m4b", bitrate: str = "48k", cover_path: str | None = None, artist: str | None = None) -> None:
@@ -409,19 +422,24 @@ async def convert(
     plans, jobs = build_generation_plan(chapters, output_dir, chunk_size, rate=rate, dialogue_voice=dialogue_voice, migrate_titles=_fresh)
     print(f"\nQueued {len(jobs)} new TTS part job(s).")
 
-    try:
+    async def _run_tts(part_status_cb) -> None:
         await run_part_jobs(
             jobs, voice=voice, parallel=parallel, retries=retries,
             rate=rate, engine=engine, local_voice=local_voice,
+            on_part_status=part_status_cb,
+        )
+
+    try:
+        audio_entries = await _core_run_and_finalize(
+            plans, jobs, _run_tts, finalize_chapter_audio,
+            keep_parts=keep_parts,
+            normalize_audio=normalize_audio,
+            trim_silence=trim_silence,
         )
     except Exception as e:
         print(f"\nERROR: generation failed: {e}")
         print("Already generated MP3 files are kept. Re-run the same command to resume.")
         raise
-
-    audio_entries = finalize_chapter_audio(
-        plans, keep_parts=keep_parts, normalize_audio=normalize_audio, trim_silence=trim_silence
-    )
     print(f"\nDone! {len(audio_entries)} audio file(s)/entry saved to: {output_dir}")
 
     if m4b or m4a:

@@ -33,6 +33,7 @@ from core.tts import (
     release_resume_lock,
     resolve_output_dir,
     run_part_jobs,
+    run_tts_and_finalize,
     split_text_for_tts,
 )
 
@@ -828,14 +829,33 @@ def _build_audio_locked(
     _emit_log(f"queued {len(jobs)} TTS part job(s) for {len(chapters)} chapter(s)")
 
     # run_part_jobs is async; drive it on a private loop (sidecar-safe,
-    # same pattern as the runTtsJobs RPC branch)
-    async def _runner() -> None:
-        await run_part_jobs(
-            jobs, voice, parallel, retries,
-            on_part_status=on_part_status, on_log=_emit_log, on_progress=on_progress,
-            rate=rate, adaptive=True, engine=engine, local_voice=local_voice,
-            kokoro_voice=kokoro_voice,
-            resume_lock=resume_lock,
+    # same pattern as the runTtsJobs RPC branch). Chapters are finalized as
+    # soon as their parts finish while later chapters keep downloading.
+    async def _runner() -> list:
+        async def _tts(on_status) -> None:
+            def _part_status(payload) -> None:
+                on_status(payload)
+                if on_part_status is not None:
+                    try:
+                        on_part_status(payload)
+                    except Exception:
+                        pass
+
+            await run_part_jobs(
+                jobs, voice, parallel, retries,
+                on_part_status=_part_status, on_log=_emit_log, on_progress=on_progress,
+                rate=rate, adaptive=True, engine=engine, local_voice=local_voice,
+                kokoro_voice=kokoro_voice,
+                resume_lock=resume_lock,
+            )
+
+        return await run_tts_and_finalize(
+            plans, jobs, _tts, finalize_chapter_audio,
+            keep_parts=keep_parts,
+            normalize_audio=bool(normalize_audio),
+            trim_silence=bool(trim_silence),
+            on_chapter_done=lambda d, t: _emit_phase("merging", d, t),
+            on_log=_emit_log,
         )
 
     _loop_owned = False
@@ -863,7 +883,7 @@ def _build_audio_locked(
                     new_loop = asyncio.new_event_loop()
                     asyncio.set_event_loop(new_loop)
                     try:
-                        new_loop.run_until_complete(_runner())
+                        box["result"] = new_loop.run_until_complete(_runner())
                         box["ok"] = True
                     except Exception as e:  # noqa: BLE001
                         exc_box["e"] = e
@@ -877,11 +897,12 @@ def _build_audio_locked(
                     raise TimeoutError("TTS timed out after 1800s; partial files kept, re-run to resume")
                 if "e" in exc_box:
                     raise exc_box["e"]
+                audio_entries = box.get("result") or []
             else:
-                loop.run_until_complete(_runner())
+                audio_entries = loop.run_until_complete(_runner())
         except RuntimeError as rte:
             if "already running" in str(rte).lower() or "closed" in str(rte).lower():
-                asyncio.run(_runner())
+                audio_entries = asyncio.run(_runner())
             else:
                 raise
         finally:
@@ -896,14 +917,6 @@ def _build_audio_locked(
                 except Exception:
                     pass
 
-        audio_entries = finalize_chapter_audio(
-            plans,
-            keep_parts=keep_parts,
-            on_chapter=lambda d, t: _emit_phase("merging", d, t),
-            normalize_audio=bool(normalize_audio),
-            trim_silence=bool(trim_silence),
-            on_log=_emit_log,
-        )
         if not audio_entries:
             raise RuntimeError("TTS produced no audio files")
 

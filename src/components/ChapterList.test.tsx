@@ -153,6 +153,39 @@ describe("ChapterList 1.4 - selection helpers", () => {
     expect(onStartFetch).toHaveBeenCalledWith(1, 142);
   });
 
+  it("quick add buttons accumulate from the start chapter and To end fills the list", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialFrom={1} initialTo={30} />);
+    const fromInput = screen.getByTestId("range-from") as HTMLInputElement;
+    fireEvent.change(fromInput, { target: { value: "11" } });
+    fireEvent.blur(fromInput);
+    await waitFor(() => expect(fromInput.value).toBe("11"));
+    await user.click(screen.getByTestId("range-add-25"));
+    await waitFor(() => expect((screen.getByTestId("range-to") as HTMLInputElement).value).toBe("36"));
+    await user.click(screen.getByTestId("range-add-25"));
+    await waitFor(() => expect((screen.getByTestId("range-to") as HTMLInputElement).value).toBe("61"));
+    await user.click(screen.getByTestId("range-add-100"));
+    await waitFor(() => expect((screen.getByTestId("range-to") as HTMLInputElement).value).toBe("142"));
+    await user.click(screen.getByTestId("range-to-end"));
+    expect((screen.getByTestId("range-to") as HTMLInputElement).value).toBe("142");
+  });
+
+  it("quick add works on an un-blurred start and after changing start again", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialFrom={5} initialTo={30} />);
+    const fromInput = screen.getByTestId("range-from") as HTMLInputElement;
+    fireEvent.change(fromInput, { target: { value: "20" } });
+    await user.click(screen.getByTestId("range-add-10"));
+    await waitFor(() => expect((screen.getByTestId("range-from") as HTMLInputElement).value).toBe("20"));
+    expect((screen.getByTestId("range-to") as HTMLInputElement).value).toBe("30");
+    fireEvent.change(screen.getByTestId("range-from"), { target: { value: "40" } });
+    fireEvent.blur(screen.getByTestId("range-from"));
+    await user.click(screen.getByTestId("range-add-10"));
+    await waitFor(() => expect((screen.getByTestId("range-to") as HTMLInputElement).value).toBe("50"));
+    await user.click(screen.getByTestId("range-to-end"));
+    expect((screen.getByTestId("range-to") as HTMLInputElement).value).toBe("142");
+  });
+
   it("typing From above To keeps user order on blur (no swap)", async () => {
     render(<Harness initialFrom={1} initialTo={30} />);
     const fromInput = screen.getByTestId("range-from") as HTMLInputElement;
