@@ -12,6 +12,8 @@ each. The app is a Tauri desktop app; the Python backend is a separate
 | `Speak-EPUB-<v>-x64-portable.zip` | ~6 MB | portable build (app tier) |
 | `speak-epub-runtime-<hash>.zip` | ~41 MB | downloaded **once** on the first launch, cached in `%LOCALAPPDATA%\speak-epub\runtime\<hash>` |
 | `speak-epub-local-<hash>.zip` | ~60 MB | optional: only when the user turns on the local (Piper) engine |
+| `speak-epub-kokoro-<hash>.zip` | ~65 MB | optional: only when the user picks Kokoro (CPU ONNX engine) |
+| `speak-epub-kokoro-gpu-<hash>.zip` | ~1.2 GB | optional: downloaded only when an NVIDIA GPU is detected; onnxruntime-gpu + CUDA 13/cuDNN 9 wheels |
 | `latest.json` + `*.sig` | tiny | the signed update manifest |
 
 The runtime tier's cache key comes from `scripts/runtime_descriptor.py`:

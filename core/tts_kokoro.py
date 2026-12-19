@@ -408,7 +408,7 @@ def _use_gpu_if_possible(
     if not gpu_requested():
         return {"active": False, "device": "", "error": "GPU disabled in settings"}
     try:
-        if not (_engine_site() is not None or kokoro_available()):
+        if _engine_site() is None and not kokoro_available():
             return {"active": False, "device": "", "error": "Kokoro engine not installed"}
         info = detect_gpu()
         if not info.get("available"):
@@ -427,7 +427,7 @@ def _use_gpu_if_possible(
         if not _add_gpu_engine_to_path():
             return {"active": False, "device": str(info.get("name") or ""), "error": "GPU tier not found"}
         # drop a previously imported CPU onnxruntime so the CUDA build is the one that loads
-        for mod in ("onnxruntime", "kokoro_onnx"):
+        for mod in [m for m in list(sys.modules) if m == "onnxruntime" or m.startswith("onnxruntime.") or m == "kokoro_onnx" or m.startswith("kokoro_onnx.")]:
             sys.modules.pop(mod, None)
         if _activate_cuda_providers():
             return {"active": True, "device": str(info.get("name") or ""), "error": ""}
@@ -624,7 +624,10 @@ def list_kokoro_voices() -> Dict[str, Any]:
         )
     gpu_info = detect_gpu()
     gpu_tier = _gpu_engine_site() is not None
-    gpu_active = bool(_GPU_CACHE.get("last", {}).get("active"))
+    gpu_wanted = gpu_requested()
+    # Each RPC is a fresh process, so a cached "active" flag would always be
+    # empty here; report the state the next build will actually get.
+    gpu_active = bool(gpu_info.get("available") and gpu_tier and gpu_wanted)
     return {
         "modelsDir": str(root),
         "default": DEFAULT_KOKORO_VOICE,
@@ -675,9 +678,47 @@ def _load_kokoro():
             raise RuntimeError(
                 "the Kokoro model is not downloaded — download it in Settings first"
             )
-        instance = Kokoro(str(model), str(voices))
+        try:
+            instance = Kokoro(str(model), str(voices))
+        except Exception as e:
+            # A CUDA session can still fail at creation (driver/CUDA mismatch,
+            # GPU already busy). Falling back to the CPU keeps the build alive
+            # instead of failing every part.
+            if _gpu_active_import():
+                print(f"Kokoro GPU failed ({e}) - falling back to the CPU")
+                _drop_gpu_tier_from_path()
+                for mod in [m for m in list(sys.modules) if m == "onnxruntime" or m.startswith("onnxruntime.") or m == "kokoro_onnx" or m.startswith("kokoro_onnx.")]:
+                    sys.modules.pop(mod, None)
+                os.environ.pop("ONNX_PROVIDER", None)
+                _CACHE.pop("instance", None)
+                _add_engine_to_path()
+                from kokoro_onnx import Kokoro as _KokoroCpu
+
+                instance = _KokoroCpu(str(model), str(voices))
+            else:
+                raise
         _CACHE["instance"] = instance
         return instance
+
+
+def _gpu_active_import() -> bool:
+    """True when the currently importable onnxruntime exposes the CUDA provider."""
+    try:
+        import onnxruntime as ort
+
+        return "CUDAExecutionProvider" in list(ort.get_available_providers())
+    except Exception:
+        return False
+
+
+def _drop_gpu_tier_from_path() -> None:
+    """Remove the GPU tier from sys.path so the CPU Kokoro tier wins again."""
+    site = _gpu_engine_site()
+    if site is None:
+        return
+    path = str(site)
+    if path in sys.path:
+        sys.path.remove(path)
 
 
 def _unavailable_message(voice: str) -> str:
