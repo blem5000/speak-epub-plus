@@ -61,9 +61,12 @@ _DL_TOTAL_TIMEOUT_SEC = 1800
 _DL_PROGRESS_EVERY = 20 * 1024 * 1024
 
 _ENGINE_DIR_NAME = "kokoro"
+_GPU_ENGINE_DIR_NAME = "kokoro-gpu"
 
 _CACHE: Dict[str, Any] = {}
 _CACHE_LOCK = threading.Lock()
+_GPU_CACHE: Dict[str, Any] = {}
+_GPU_CACHE_LOCK = threading.Lock()
 
 
 def kokoro_engine_root() -> Path:
@@ -77,6 +80,74 @@ def kokoro_engine_root() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "speak-epub" / _ENGINE_DIR_NAME
     return Path.home() / ".local" / "share" / "speak-epub" / _ENGINE_DIR_NAME
+
+
+def kokoro_gpu_engine_root() -> Path:
+    """Directory holding the optional Kokoro GPU-provider tier."""
+    env = os.environ.get("SPEAK_EPUB_KOKORO_GPU_ENGINE_DIR")
+    if env:
+        return Path(env)
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "speak-epub" / _GPU_ENGINE_DIR_NAME
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "speak-epub" / _GPU_ENGINE_DIR_NAME
+    return Path.home() / ".local" / "share" / "speak-epub" / _GPU_ENGINE_DIR_NAME
+
+
+def _nvidia_smi_path() -> Optional[str]:
+    """Locate nvidia-smi (the NVIDIA driver installs it into System32 on Windows)."""
+    if os.name == "nt":
+        sysdir = os.environ.get("SystemRoot") or r"C:\Windows"
+        candidate = Path(sysdir) / "System32" / "nvidia-smi.exe"
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which("nvidia-smi")
+    return found
+
+
+def detect_gpu() -> Dict[str, Any]:
+    """Is there an NVIDIA GPU this machine can actually run ONNX on?
+
+    Returns {"available": bool, "name": str, "reason": str}. The probe is
+    `nvidia-smi`, not a package check: onnxruntime-gpu can be installed on a
+    machine without a driver and then fails at the first inference. Driver
+    absent -> no point downloading 1.2 GB of CUDA wheels.
+    """
+    smi = _nvidia_smi_path()
+    if not smi:
+        return {"available": False, "name": "", "reason": "nvidia-smi not found"}
+    try:
+        proc = subprocess.run(
+            [smi, "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            timeout=15,
+        )
+    except Exception as e:
+        return {"available": False, "name": "", "reason": f"nvidia-smi failed: {e}"}
+    if proc.returncode != 0:
+        err = (proc.stderr or b"").decode("utf-8", "replace").strip()[-200:]
+        return {"available": False, "name": "", "reason": err or "nvidia-smi returned non-zero"}
+    name = (proc.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+    name = name[0].strip() if name else ""
+    if not name:
+        return {"available": False, "name": "", "reason": "no NVIDIA GPU reported"}
+    return {"available": True, "name": name, "reason": ""}
+
+
+def gpu_requested() -> bool:
+    """Should Kokoro use the GPU? Env override wins, then the store flag."""
+    env = os.environ.get("SPEAK_EPUB_KOKORO_GPU", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    if env in ("0", "false", "no", "off"):
+        return False
+    try:
+        from core.config import load_store
+
+        return bool(load_store().get("kokoroCuda", True))
+    except Exception:
+        return True
 
 
 def kokoro_models_root() -> Path:
@@ -127,6 +198,58 @@ def _add_engine_to_path() -> None:
         sys.path.insert(0, path)
 
 
+def _gpu_engine_site() -> Optional[Path]:
+    """The cached Kokoro GPU tier, when it holds onnxruntime-gpu."""
+    descriptor = _runtime_descriptor()
+    gh = descriptor.get("kokoro_gpu_hash") if descriptor else None
+    if not isinstance(gh, str) or not gh:
+        return None
+    site = kokoro_gpu_engine_root() / gh
+    if (site / "onnxruntime").is_dir() and (site / "nvidia").is_dir():
+        return site
+    return None
+
+
+def _add_gpu_engine_to_path() -> bool:
+    """Put the GPU tier in front of the CPU Kokoro tier on sys.path.
+
+    sys.path is searched in order, so the CUDA build of onnxruntime must come
+    FIRST or the CPU wheel from the Kokoro tier wins.
+    """
+    site = _gpu_engine_site()
+    if site is None:
+        return False
+    path = str(site)
+    if path in sys.path:
+        sys.path.remove(path)
+    sys.path.insert(0, path)
+    return True
+
+
+def _activate_cuda_providers() -> bool:
+    """Preload the CUDA/cuDNN DLLs and keep CUDA as the session provider.
+
+    onnxruntime-gpu 1.32 ships TensorRT support that needs TensorRT DLLs we
+    do not install; the automatic provider list would try TensorRT first,
+    fail, and log noise. Setting ONNX_PROVIDER pins the list to CUDA only.
+    """
+    try:
+        import onnxruntime as ort
+
+        if hasattr(ort, "preload_dlls"):
+            try:
+                ort.preload_dlls()
+            except Exception:
+                pass
+        providers = list(ort.get_available_providers())
+        if "CUDAExecutionProvider" in providers:
+            os.environ.setdefault("ONNX_PROVIDER", "CUDAExecutionProvider")
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def kokoro_available() -> bool:
     """True when kokoro_onnx + onnxruntime can be imported right now."""
     if _engine_site() is not None:
@@ -150,7 +273,8 @@ def ensure_kokoro_engine(on_log: Optional[Callable[[str], None]] = None) -> Dict
 
     if kokoro_available():
         _add_engine_to_path()
-        return {"ok": True, "downloaded": False, "message": "kokoro engine ready"}
+        gpu = _use_gpu_if_possible(on_log=_log)
+        return {"ok": True, "downloaded": False, "message": "kokoro engine ready", **_gpu_payload(gpu)}
 
     descriptor = _runtime_descriptor()
     asset = descriptor.get("kokoro_asset")
@@ -181,8 +305,9 @@ def ensure_kokoro_engine(on_log: Optional[Callable[[str], None]] = None) -> Dict
             "downloaded": False,
             "message": "the Kokoro engine was extracted but kokoro_onnx is still missing",
         }
+    gpu = _use_gpu_if_possible(on_log=_log)
     _log("Kokoro engine ready")
-    return {"ok": True, "downloaded": True, "message": "Kokoro engine downloaded"}
+    return {"ok": True, "downloaded": True, "message": "Kokoro engine downloaded", **_gpu_payload(gpu)}
 
 
 def _download_and_extract(url: str, target: Path, on_log: Optional[Callable[[str], None]] = None) -> None:
@@ -211,6 +336,118 @@ def _download_and_extract(url: str, target: Path, on_log: Optional[Callable[[str
         shutil.move(str(staging), str(target))
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+
+def ensure_kokoro_gpu_engine(on_log: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+    """Fetch the Kokoro GPU tier (onnxruntime-gpu + NVIDIA CUDA/cuDNN wheels)."""
+    def _log(line: str) -> None:
+        if on_log is not None:
+            try:
+                on_log(line)
+            except Exception:
+                pass
+
+    if _gpu_engine_site() is not None:
+        _add_gpu_engine_to_path()
+        return {"ok": True, "downloaded": False, "message": "Kokoro GPU engine ready"}
+
+    descriptor = _runtime_descriptor()
+    asset = descriptor.get("kokoro_gpu_asset")
+    release_url = descriptor.get("release_url")
+    gh = descriptor.get("kokoro_gpu_hash")
+    if not (isinstance(asset, str) and asset and isinstance(release_url, str) and release_url):
+        _log("the Kokoro GPU engine is not available in this build")
+        return {"ok": False, "downloaded": False, "message": "the Kokoro GPU engine is not part of this build"}
+
+    target = kokoro_gpu_engine_root() / str(gh)
+    marker = target / ".ready"
+    if not marker.is_file():
+        url = f"{release_url.rstrip('/')}/{asset}"
+        _log(f"downloading the Kokoro GPU engine ({asset})…")
+        try:
+            _download_and_extract(url, target, _log)
+        except Exception as e:
+            _log(f"Kokoro GPU engine download failed: {e}")
+            return {"ok": False, "downloaded": False, "message": f"download failed: {e}"}
+        try:
+            marker.write_text("ok", encoding="utf-8")
+        except OSError:
+            pass
+    _add_gpu_engine_to_path()
+    if _gpu_engine_site() is None:
+        return {"ok": False, "downloaded": False, "message": "the Kokoro GPU tier was extracted but is incomplete"}
+    _log("Kokoro GPU engine ready")
+    return {"ok": True, "downloaded": True, "message": "Kokoro GPU engine downloaded"}
+
+
+def _gpu_payload(gpu: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "gpuActive": bool(gpu.get("active")),
+        "gpuDevice": str(gpu.get("device") or ""),
+        "gpuError": str(gpu.get("error") or ""),
+    }
+
+
+def _use_gpu_if_possible(
+    on_log: Optional[Callable[[str], None]] = None,
+    download: bool = True,
+) -> Dict[str, Any]:
+    """Try to switch Kokoro to the GPU: detect the card, get the tier, activate.
+
+    Never raises: any failure leaves the CPU path untouched and reports why.
+    `download=False` only activates an already-installed tier (used by the
+    synthesis path so a 1.2 GB download never starts inside a build).
+    """
+    def _log(line: str) -> None:
+        if on_log is not None:
+            try:
+                on_log(line)
+            except Exception:
+                pass
+
+    if not gpu_requested():
+        return {"active": False, "device": "", "error": "GPU disabled in settings"}
+    try:
+        if not (_engine_site() is not None or kokoro_available()):
+            return {"active": False, "device": "", "error": "Kokoro engine not installed"}
+        info = detect_gpu()
+        if not info.get("available"):
+            return {"active": False, "device": "", "error": str(info.get("reason") or "no GPU")}
+        _log(f"NVIDIA GPU detected: {info.get('name')}")
+        if _gpu_engine_site() is None:
+            if not download:
+                return {
+                    "active": False,
+                    "device": str(info.get("name") or ""),
+                    "error": "GPU tier not downloaded",
+                }
+            res = ensure_kokoro_gpu_engine(on_log=_log)
+            if not res.get("ok"):
+                return {"active": False, "device": str(info.get("name") or ""), "error": str(res.get("message") or "")}
+        if not _add_gpu_engine_to_path():
+            return {"active": False, "device": str(info.get("name") or ""), "error": "GPU tier not found"}
+        # drop a previously imported CPU onnxruntime so the CUDA build is the one that loads
+        for mod in ("onnxruntime", "kokoro_onnx"):
+            sys.modules.pop(mod, None)
+        if _activate_cuda_providers():
+            return {"active": True, "device": str(info.get("name") or ""), "error": ""}
+        return {"active": False, "device": str(info.get("name") or ""), "error": "CUDA provider unavailable"}
+    except Exception as e:
+        return {"active": False, "device": "", "error": str(e)}
+
+
+def prepare_kokoro_gpu(on_log: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+    """Public entry point: detect the GPU, fetch the tier if missing, activate CUDA.
+
+    Called before a Kokoro build and when the engine is ensured, so the
+    download happens once, visibly, and never in the middle of synthesis.
+    """
+    result = _use_gpu_if_possible(on_log=on_log, download=True)
+    try:
+        _GPU_CACHE["last"] = result
+    except Exception:
+        pass
+    return result
 
 
 def kokoro_model_paths() -> tuple[Path, Path]:
@@ -385,6 +622,9 @@ def list_kokoro_voices() -> Dict[str, Any]:
                 "ready": ready,
             }
         )
+    gpu_info = detect_gpu()
+    gpu_tier = _gpu_engine_site() is not None
+    gpu_active = bool(_GPU_CACHE.get("last", {}).get("active"))
     return {
         "modelsDir": str(root),
         "default": DEFAULT_KOKORO_VOICE,
@@ -392,6 +632,12 @@ def list_kokoro_voices() -> Dict[str, Any]:
         "engineAvailable": engine_ok,
         "modelReady": model_ok,
         "ready": ready,
+        # GPU state: the card exists, the CUDA tier is on disk, it is in use
+        "gpuAvailable": bool(gpu_info.get("available")),
+        "gpuDevice": str(gpu_info.get("name") or ""),
+        "gpuTierReady": gpu_tier,
+        "gpuActive": gpu_active,
+        "gpuRequested": gpu_requested(),
     }
 
 
@@ -420,6 +666,8 @@ def _load_kokoro():
         if cached is not None:
             return cached
         _add_engine_to_path()
+        if gpu_requested():
+            _use_gpu_if_possible(download=False)
         from kokoro_onnx import Kokoro
 
         model, voices = kokoro_model_paths()

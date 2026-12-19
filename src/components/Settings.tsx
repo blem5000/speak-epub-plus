@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@/i18n";
-import { getStore, setStore, localVoices, listVoices, downloadLocalVoice, ensureLocalEngine, previewVoice, getPronunciation, setPronunciation, kokoroVoices, ensureKokoroEngine, downloadKokoroModel } from "@/lib/sidecar";
+import { getStore, setStore, localVoices, listVoices, downloadLocalVoice, ensureLocalEngine, previewVoice, getPronunciation, setPronunciation, kokoroVoices, ensureKokoroEngine, downloadKokoroModel, ensureKokoroGpu } from "@/lib/sidecar";
 import PronunciationEditor, { type PronunciationEntry } from "./PronunciationEditor";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentVersion, manualCheck } from "@/lib/updater";
@@ -142,6 +142,12 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
   const [defaultKokoroVoice, setDefaultKokoroVoice] = useState<string>("am_michael");
   const [kokoroBusy, setKokoroBusy] = useState<boolean>(false);
   const [kokoroMsg, setKokoroMsg] = useState<string>("");
+  // GPU for Kokoro: the card, the CUDA tier on disk, and the toggle
+  const [kokoroCuda, setKokoroCuda] = useState<boolean>(true);
+  const [kokoroGpuAvailable, setKokoroGpuAvailable] = useState<boolean>(false);
+  const [kokoroGpuDevice, setKokoroGpuDevice] = useState<string>("");
+  const [kokoroGpuTierReady, setKokoroGpuTierReady] = useState<boolean>(false);
+  const [kokoroGpuActive, setKokoroGpuActive] = useState<boolean>(false);
   // show only the "high" quality Piper voices in the catalogue
   const [highOnly, setHighOnly] = useState<boolean>(() => {
     try {
@@ -244,6 +250,10 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
       setKokoroAvailable(engineOk);
       setKokoroModelReady(modelOk);
       setKokoroReady(r.ready === true || (modelOk && engineOk));
+      setKokoroGpuAvailable(r.gpuAvailable === true);
+      setKokoroGpuDevice(typeof r.gpuDevice === "string" ? r.gpuDevice : "");
+      setKokoroGpuTierReady(r.gpuTierReady === true);
+      setKokoroGpuActive(r.gpuActive === true);
       if (typeof r.default === "string" && r.default.trim()) setDefaultKokoroVoice(r.default.trim());
     } catch {
       // the engine is optional: a failure just leaves the section disabled
@@ -354,6 +364,9 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
         const cudaVal = data.localCuda === true;
         setLocalCuda(cudaVal);
         prevRef.current["localCuda"] = cudaVal;
+        const kcudaVal = data.kokoroCuda !== false;
+        setKokoroCuda(kcudaVal);
+        prevRef.current["kokoroCuda"] = kcudaVal;
         // dialogue voice + post-processing flags
         const dvVal = typeof data.dialogueVoice === "string" ? (data.dialogueVoice as string).trim() : "";
         setDialogueVoice(dvVal);
@@ -673,6 +686,39 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
     const prev = prevRef.current["localCuda"];
     setLocalCuda(checked);
     void persist({ localCuda: checked }, "localCuda", prev);
+  };
+
+  const handleKokoroCudaChange = (checked: boolean): void => {
+    const prev = prevRef.current["kokoroCuda"];
+    setKokoroCuda(checked);
+    void persist({ kokoroCuda: checked }, "kokoroCuda", prev);
+  };
+
+  const handleEnsureKokoroGpu = async (): Promise<void> => {
+    if (kokoroBusy) return;
+    setKokoroBusy(true);
+    setKokoroMsg(t("settings.kokoro.gpuDownloading") as string);
+    try {
+      const res = await ensureKokoroGpu();
+      if (res.error) {
+        const err = res.error as { message?: string };
+        setKokoroMsg(String(err.message ?? res.error));
+      } else {
+        const r = (res.result as Record<string, unknown>) ?? {};
+        setKokoroGpuActive(r.active === true);
+        setKokoroGpuTierReady(true);
+        setKokoroMsg(
+          r.active === true
+            ? (t("settings.kokoro.gpuActive") as string)
+            : String(r.error || t("settings.kokoro.gpuUnavailable"))
+        );
+      }
+    } catch (e) {
+      setKokoroMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setKokoroBusy(false);
+      void refreshKokoroVoices();
+    }
   };
 
   const handleDialogueVoiceChange = async (e: React.ChangeEvent<HTMLSelectElement>): Promise<void> => {
@@ -1318,6 +1364,41 @@ export default function Settings({ open, onClose, variant = "modal" }: SettingsP
                           ))}
                         </select>
                       </label>
+
+                      <div className="flex flex-col gap-2" data-testid="settings-kokoro-gpu">
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            data-testid="settings-kokoro-cuda"
+                            checked={kokoroCuda}
+                            onChange={(e) => void handleKokoroCudaChange(e.target.checked)}
+                            className="h-4 w-4 accent-[var(--accent)]"
+                          />
+                          <span className="text-body-sm">{t("settings.kokoro.gpu")}</span>
+                        </label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span data-testid="settings-kokoro-gpu-status" className="text-body-sm text-muted-foreground">
+                            {!kokoroGpuAvailable
+                              ? t("settings.kokoro.gpuNone")
+                              : kokoroGpuActive
+                                ? `${t("settings.kokoro.gpuActive")} (${kokoroGpuDevice})`
+                                : kokoroGpuTierReady
+                                  ? `${t("settings.kokoro.gpuTierReady")} (${kokoroGpuDevice})`
+                                  : `${t("settings.kokoro.gpuDetected")}: ${kokoroGpuDevice}`}
+                          </span>
+                          {kokoroGpuAvailable && kokoroCuda && !kokoroGpuTierReady && (
+                            <button
+                              type="button"
+                              data-testid="settings-kokoro-gpu-download"
+                              disabled={kokoroBusy || !kokoroAvailable}
+                              onClick={() => void handleEnsureKokoroGpu()}
+                              className="h-9 rounded-md border border-input bg-card px-3 text-body hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {kokoroBusy ? t("settings.kokoro.gpuDownloading") : t("settings.kokoro.gpuDownload")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
 
                       <div className="flex flex-wrap items-center gap-3">
                         <button

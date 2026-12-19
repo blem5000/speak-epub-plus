@@ -736,6 +736,15 @@ export async function ensureKokoroEngine(opts?: { signal?: AbortSignal }): Promi
 }
 
 /**
+ * Detect the NVIDIA GPU and fetch the CUDA tier for Kokoro (onnxruntime-gpu
+ * + CUDA/cuDNN wheels, ~1.2 GB). On a machine without a card this resolves
+ * to { active: false } instead of downloading anything.
+ */
+export async function ensureKokoroGpu(opts?: { signal?: AbortSignal }): Promise<RpcResponse> {
+  return callSidecar("ensureKokoroGpu", {}, opts);
+}
+
+/**
  * Download the Kokoro weights (`kokoro-v1.0.onnx` ~310 MB + the 27 MB voice
  * pack) into the models directory. `force` re-downloads a present-but-broken
  * model.

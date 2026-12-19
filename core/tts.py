@@ -1620,6 +1620,27 @@ async def run_part_jobs(
                 pass
         return
 
+    def _prepare_kokoro_gpu(log_fn) -> None:
+        """Detect the GPU and fetch the CUDA tier before the first Kokoro part.
+
+        Runs once per build: the tier is cached, and a machine without an
+        NVIDIA card leaves the CPU path completely untouched.
+        """
+        try:
+            from core.tts_kokoro import prepare_kokoro_gpu
+
+            res = prepare_kokoro_gpu(on_log=log_fn)
+            if res.get("active"):
+                msg = f"Kokoro GPU: {res.get('device') or 'CUDA'} (CUDA execution)"
+                print(msg)
+                if log_fn:
+                    try:
+                        log_fn(msg)
+                    except Exception:
+                        pass
+        except Exception as e:
+            print(f"Kokoro GPU unavailable ({e}) - using the CPU")
+
     # Engine resolution: 'auto' falls back to Edge when neither offline model
     # is usable. Explicit 'local' (Piper) and 'kokoro' both require their own
     # model to be downloaded; 'auto' only upgrades when one actually is.
@@ -1648,6 +1669,7 @@ async def run_part_jobs(
                 on_log(_engine_msg)
             except Exception:
                 pass
+        _prepare_kokoro_gpu(on_log)
     elif _eng_req not in ("", "edge", "auto"):
         from core.tts_local import DEFAULT_LOCAL_VOICE, effective_local_parallel, resolve_engine
 
@@ -1696,6 +1718,7 @@ async def run_part_jobs(
                         on_log(_engine_msg)
                     except Exception:
                         pass
+                _prepare_kokoro_gpu(on_log)
             else:
                 from core.tts_local import DEFAULT_LOCAL_VOICE as _DLV3, resolve_engine as _re3
 

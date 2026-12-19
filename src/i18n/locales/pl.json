@@ -264,7 +264,7 @@
   "settings.updates.unavailable": "Sprawdzanie aktualizacji niedostępne w tym buildzie.",
   "settings.engine.kokoro": "Lokalny (Kokoro)",
   "settings.kokoro.title": "Kokoro (lepsza jakość)",
-  "settings.kokoro.helper": "Kokoro-82M brzmi naturalniej niż Piper i nie ucina długich fragmentów. Działa w pełni offline, na CPU.",
+  "settings.kokoro.helper": "Kokoro-82M brzmi naturalniej niż Piper i nie ucina długich fragmentów. Działa w pełni offline; używa karty NVIDIA, gdy jest dostępna.",
   "settings.kokoro.voice": "Głos Kokoro",
   "settings.kokoro.downloadModel": "Pobierz model Kokoro (~340 MB)",
   "settings.kokoro.redownload": "Pobierz ponownie",
@@ -286,5 +286,13 @@
   "settings.kokoro.installEngineShort": "Pobierz silnik Kokoro",
   "audio.summaryEngine": "Silnik {engine} · głos {voice} · {bitrate} · {parallel} równolegle · fragment {chunk} (zmień w Ustawieniach)",
   "voice.engineDownloaded": "Silnik Kokoro pobrany — głos gotowy.",
-  "voice.modelDownloaded": "Model Kokoro pobrany — głos gotowy."
+  "voice.modelDownloaded": "Model Kokoro pobrany — głos gotowy.",
+  "settings.kokoro.gpu": "Używaj karty NVIDIA (CUDA), gdy jest dostępna",
+  "settings.kokoro.gpuNone": "Nie wykryto karty NVIDIA — Kokoro działa na CPU.",
+  "settings.kokoro.gpuDetected": "Wykryto kartę NVIDIA",
+  "settings.kokoro.gpuDownload": "Pobierz silnik GPU (~1,2 GB)",
+  "settings.kokoro.gpuDownloading": "Pobieranie silnika GPU (CUDA)…",
+  "settings.kokoro.gpuActive": "Działa na karcie graficznej",
+  "settings.kokoro.gpuTierReady": "Silnik GPU pobrany — zostanie użyty przy następnej konwersji",
+  "settings.kokoro.gpuUnavailable": "Silnik GPU jest niedostępny — Kokoro działa na CPU."
 }

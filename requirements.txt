@@ -42,3 +42,13 @@ espeakng-loader==0.2.4
 kokoro-onnx==0.6.1
 phonemizer==3.4.0
 soundfile==0.14.0
+
+# --- kokoro-gpu ---
+# The GPU execution-provider packages for Kokoro (onnxruntime-gpu + the
+# NVIDIA CUDA 13/cuDNN 9 wheels it preloads). Shipped as their own optional
+# tier, downloaded only on a machine where an NVIDIA GPU is detected.
+nvidia-cublas==13.11.0.59
+nvidia-cuda-nvrtc==13.5.79
+nvidia-cuda-runtime==13.5.76
+nvidia-cudnn-cu13==9.29.0.40
+onnxruntime-gpu==1.32.0

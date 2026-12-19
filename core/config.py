@@ -72,6 +72,7 @@ DEFAULT_STORE: Dict[str, Any] = {
     "localVoice": "",
     "kokoroVoice": "am_michael",
     "localCuda": False,
+    "kokoroCuda": True,
     "dialogueVoice": "",
     "normalizeAudio": False,
     "trimSilence": False,
@@ -2352,6 +2353,24 @@ def handle_rpc(request: Any, emit_fn=None) -> Dict[str, Any]:
         except Exception as e:
             return {"id": rid, "error": {"code": "EXCEPTION", "message": str(e)}}
 
+    if method in ("ensureKokoroGpu", "ensure_kokoro_gpu"):
+        # Detect the NVIDIA GPU and fetch the CUDA tier on demand. No GPU =
+        # a clean "not available" result, never a failed download.
+        def _emit_kokoro_gpu_log(line: str) -> None:
+            if emit_fn:
+                try:
+                    emit_fn("logLine", {"line": line})
+                except Exception:
+                    pass
+
+        try:
+            from core.tts_kokoro import prepare_kokoro_gpu
+
+            result = prepare_kokoro_gpu(on_log=_emit_kokoro_gpu_log)
+            return {"id": rid, "result": result}
+        except Exception as e:
+            return {"id": rid, "error": {"code": "EXCEPTION", "message": str(e)}}
+
     if method in ("downloadKokoroModel", "download_kokoro_model"):
         params = request.get("params") or {}
         if not isinstance(params, dict):
@@ -3207,6 +3226,8 @@ def handle_rpc(request: Any, emit_fn=None) -> Dict[str, Any]:
                     return "localVoice"
                 if low in ("kokorovoice", "kokoro_voice", "kokoro-voice"):
                     return "kokoroVoice"
+                if low in ("kokorocuda", "kokoro_cuda", "kokoro-cuda"):
+                    return "kokoroCuda"
                 if low in ("dialoguevoice", "dialogue_voice", "dialogue-voice"):
                     return "dialogueVoice"
                 if low in ("normalizeaudio", "normalize_audio", "normalize-audio"):

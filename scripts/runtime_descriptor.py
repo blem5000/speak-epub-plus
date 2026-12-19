@@ -39,18 +39,26 @@ RELEASE_URL_TEMPLATE = (
 CORE_MARKER = "# core"
 LOCAL_MARKER = "# local"
 KOKORO_MARKER = "# kokoro"
+KOKORO_GPU_MARKER = "# kokoro-gpu"
 
 
-def split_tiers(requirements_text: str) -> tuple[list[str], list[str], list[str]]:
-    """Split the requirement file into (core, local, kokoro) by the markers.
+def split_tiers_all(
+    requirements_text: str,
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Split the requirement file into (core, local, kokoro, kokoro_gpu).
 
     Lines before the first marker are core. A file without markers is core
     only. The marker may be written as `# local`, `# --- local ---` or
-    `# local engine`; likewise `# kokoro`, `# --- kokoro ---`.
+    `# local engine`; likewise `# kokoro`, `# --- kokoro ---` and
+    `# kokoro-gpu`, `# --- kokoro-gpu ---`.
+
+    The GPU marker is matched BEFORE the plain kokoro marker: `kokoro-gpu`
+    starts with `kokoro`, so the narrow check has to win.
     """
     core: list[str] = []
     local: list[str] = []
     kokoro: list[str] = []
+    kokoro_gpu: list[str] = []
     section = "core"
     for raw in requirements_text.replace("\r\n", "\n").split("\n"):
         line = raw.strip()
@@ -62,6 +70,9 @@ def split_tiers(requirements_text: str) -> tuple[list[str], list[str], list[str]
             if key.startswith("core"):
                 section = "core"
                 continue
+            if key.startswith("kokoro-gpu") or key.startswith("kokoro gpu"):
+                section = "kokoro_gpu"
+                continue
             if key.startswith("kokoro"):
                 section = "kokoro"
                 continue
@@ -69,12 +80,25 @@ def split_tiers(requirements_text: str) -> tuple[list[str], list[str], list[str]
                 section = "local"
                 continue
             continue
-        if section == "kokoro":
+        if section == "kokoro_gpu":
+            kokoro_gpu.append(line)
+        elif section == "kokoro":
             kokoro.append(line)
         elif section == "local":
             local.append(line)
         else:
             core.append(line)
+    return core, local, kokoro, kokoro_gpu
+
+
+def split_tiers(requirements_text: str) -> tuple[list[str], list[str], list[str]]:
+    """Split the requirement file into (core, local, kokoro) by the markers.
+
+    The historical 3-way view. The Kokoro-GPU tier is a separate optional
+    download, so its lines are NOT folded into `kokoro` (they would claim the
+    CPU tier ships onnxruntime-gpu). New code should use `split_tiers_all`.
+    """
+    core, local, kokoro, _kokoro_gpu = split_tiers_all(requirements_text)
     return core, local, kokoro
 
 
@@ -114,19 +138,26 @@ def kokoro_hash(req_sha: str) -> str:
     return _tier_hash("n/a", req_sha, "kokoro")
 
 
+def kokoro_gpu_hash(req_sha: str) -> str:
+    """Cache key of the optional Kokoro GPU-provider tier."""
+    return _tier_hash("n/a", req_sha, "kokoro-gpu")
+
+
 def build_descriptor(
     python_version: str,
     requirements_text: str,
     release_url: str | None = None,
 ) -> dict:
     """The descriptor written next to the app tier (runtime.json)."""
-    core, local, kokoro = split_tiers(requirements_text)
+    core, local, kokoro, kokoro_gpu = split_tiers_all(requirements_text)
     core_sha = requirements_sha256(core)
     local_sha = requirements_sha256(local)
     kokoro_sha = requirements_sha256(kokoro)
+    gpu_sha = requirements_sha256(kokoro_gpu)
     rh = runtime_hash(python_version, core_sha)
     lh = local_hash(local_sha)
     kh = kokoro_hash(kokoro_sha)
+    gh = kokoro_gpu_hash(gpu_sha)
     url = (release_url or RELEASE_URL_TEMPLATE).rstrip("/")
     return {
         "format": RUNTIME_FORMAT_VERSION,
@@ -141,23 +172,29 @@ def build_descriptor(
         "kokoro_hash": kh,
         "kokoro_requirements_sha256": kokoro_sha,
         "kokoro_asset": f"speak-epub-kokoro-{kh}.zip",
+        "kokoro_gpu_hash": gh,
+        "kokoro_gpu_requirements_sha256": gpu_sha,
+        "kokoro_gpu_asset": f"speak-epub-kokoro-gpu-{gh}.zip",
     }
 
 
 def write_split_files(requirements_text: str, out_dir: Path) -> tuple[Path, Path]:
     """Write the pip requirement files the CI installs from.
 
-    Returns (core, local) for backward compatibility; the Kokoro file is
-    written alongside as `requirements-kokoro.txt`.
+    Returns (core, local) for backward compatibility; the Kokoro and the
+    Kokoro-GPU files are written alongside as `requirements-kokoro.txt` and
+    `requirements-kokoro-gpu.txt`.
     """
-    core, local, kokoro = split_tiers(requirements_text)
+    core, local, kokoro, kokoro_gpu = split_tiers_all(requirements_text)
     out_dir.mkdir(parents=True, exist_ok=True)
     core_path = out_dir / "requirements-core.txt"
     local_path = out_dir / "requirements-local.txt"
     kokoro_path = out_dir / "requirements-kokoro.txt"
+    gpu_path = out_dir / "requirements-kokoro-gpu.txt"
     core_path.write_text("\n".join(core) + "\n", encoding="utf-8")
     local_path.write_text("\n".join(local) + "\n", encoding="utf-8")
     kokoro_path.write_text("\n".join(kokoro) + "\n", encoding="utf-8")
+    gpu_path.write_text("\n".join(kokoro_gpu) + "\n", encoding="utf-8")
     return core_path, local_path
 
 
@@ -179,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"runtime {descriptor['hash']} -> {out} (asset {descriptor['asset']})")
     print(f"local   {descriptor['local_hash']} (asset {descriptor['local_asset']})")
     print(f"kokoro  {descriptor['kokoro_hash']} (asset {descriptor['kokoro_asset']})")
+    print(f"kokoro-gpu {descriptor['kokoro_gpu_hash']} (asset {descriptor['kokoro_gpu_asset']})")
     if args.split_out_dir:
         core_path, local_path = write_split_files(text, Path(args.split_out_dir))
         print(f"split requirements: {core_path} {local_path}")

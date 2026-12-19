@@ -129,6 +129,38 @@ jobs:
           if (-not (Test-Path "$kokoroZipBase.zip")) { throw "kokoro engine archive missing" }
           Write-Host "Kokoro engine asset: $kokoroZipBase.zip ($([math]::Round((Get-Item "$kokoroZipBase.zip").Length/1MB,1)) MB)"
 
+          # ---- the optional Kokoro-GPU tier ----------------------------------
+          # The CUDA execution provider for Kokoro: onnxruntime-gpu plus the
+          # NVIDIA CUDA 13/cuDNN 9 wheels it preloads. Downloaded only on a
+          # machine where an NVIDIA GPU is detected, so CPU users never pay
+          # the ~1.2 GB. onnxruntime.preload_dlls() finds the wheels in this
+          # same folder (nvidia/cu13/bin/x86_64, nvidia/cudnn/bin), which is
+          # why they are installed with --target and shipped verbatim.
+          $gpuReq = Join-Path $reqDir 'requirements-kokoro-gpu.txt'
+          $gpuDir = Join-Path $env:GITHUB_WORKSPACE 'build/kokoro-gpu-engine'
+          Remove-Item $gpuDir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $gpuDir | Out-Null
+          $ErrorActionPreference = 'Continue'
+          & $py -m pip install --disable-pip-version-check --quiet --target $gpuDir -r $gpuReq
+          $gpuExit = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($gpuExit -ne 0) { throw "pip install (kokoro GPU engine) failed ($gpuExit)" }
+          # The CUDA provider DLL and the preloaded CUDA wheels must both be present.
+          $gimp = & $py -c "import sys, os; sys.path.insert(0, r'$gpuDir'); import onnxruntime as ort; print(ort.__version__); print('CUDAExecutionProvider' in ort.get_available_providers()); print(os.path.isdir(os.path.join(r'$gpuDir', 'nvidia')))" 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "the Kokoro GPU tier does not import: $gimp" }
+          if (-not (Test-Path (Join-Path $gpuDir 'onnxruntime/capi/onnxruntime_providers_cuda.dll'))) {
+            throw 'onnxruntime_providers_cuda.dll missing from the Kokoro GPU tier'
+          }
+          Get-ChildItem $gpuDir -Recurse -Directory -Filter '__pycache__' | ForEach-Object {
+            Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $gpuZipBase = Join-Path $env:GITHUB_WORKSPACE ([System.IO.Path]::GetFileNameWithoutExtension($descriptor.kokoro_gpu_asset))
+          & $py -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', root_dir=sys.argv[2], base_dir='.')" $gpuZipBase $gpuDir
+          if (-not (Test-Path "$gpuZipBase.zip")) { throw "kokoro GPU engine archive missing" }
+          $gpuZipMb = [math]::Round((Get-Item "$gpuZipBase.zip").Length/1MB,1)
+          if ($gpuZipMb -ge 2048) { throw "the Kokoro GPU tier is $gpuZipMb MB - over the 2 GiB GitHub release asset limit" }
+          Write-Host "Kokoro GPU engine asset: $gpuZipBase.zip ($gpuZipMb MB)"
+
       - name: Build the self-contained CLI package
         shell: pwsh
         run: |
@@ -223,6 +255,7 @@ jobs:
             - **`speak-epub-runtime-<hash>.zip`** — the Python runtime tier (downloaded once and cached, see below)
             - **`speak-epub-local-<hash>.zip`** — the optional local TTS engine (Piper + ONNX), only needed for offline synthesis
             - **`speak-epub-kokoro-<hash>.zip`** — the optional Kokoro TTS engine (higher quality than Piper, still offline)
+            - **`speak-epub-kokoro-gpu-<hash>.zip`** — the optional Kokoro CUDA engine (onnxruntime-gpu + NVIDIA CUDA 13/cuDNN 9 wheels, ~1.2 GB); downloaded only when an NVIDIA GPU is found
             - **`speak-epub-cli-<version>-x64.zip`** — the self-contained CLI (no Python needed; the runtime is downloaded on the first run)
             - **`latest.json`** + the signed updater bundle — used by the in-app updater
             - Source code archive (auto-added by GitHub)
@@ -285,7 +318,8 @@ jobs:
           $assets = @(
             (Join-Path $env:GITHUB_WORKSPACE $desc.asset),
             (Join-Path $env:GITHUB_WORKSPACE $desc.local_asset),
-            (Join-Path $env:GITHUB_WORKSPACE $desc.kokoro_asset)
+            (Join-Path $env:GITHUB_WORKSPACE $desc.kokoro_asset),
+            (Join-Path $env:GITHUB_WORKSPACE $desc.kokoro_gpu_asset)
           )
           foreach ($zip in $assets) {
             if (-not (Test-Path $zip)) { throw "tier asset missing: $zip" }

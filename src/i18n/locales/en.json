@@ -264,7 +264,7 @@
   "settings.updates.unavailable": "Update check unavailable in this build.",
   "settings.engine.kokoro": "Local (Kokoro)",
   "settings.kokoro.title": "Kokoro (higher quality)",
-  "settings.kokoro.helper": "Kokoro-82M sounds more natural than Piper and does not truncate long passages. Fully offline, CPU-only.",
+  "settings.kokoro.helper": "Kokoro-82M sounds more natural than Piper and does not truncate long passages. Fully offline; uses your NVIDIA GPU when one is available.",
   "settings.kokoro.voice": "Kokoro voice",
   "settings.kokoro.downloadModel": "Download the Kokoro model (~340 MB)",
   "settings.kokoro.redownload": "Download again",
@@ -286,5 +286,13 @@
   "settings.kokoro.installEngineShort": "Download the Kokoro engine",
   "audio.summaryEngine": "{engine} engine · voice {voice} · {bitrate} · {parallel} parallel · chunk {chunk} (change in Settings)",
   "voice.engineDownloaded": "Kokoro engine downloaded — the voice is ready.",
-  "voice.modelDownloaded": "Kokoro model downloaded — the voice is ready."
+  "voice.modelDownloaded": "Kokoro model downloaded — the voice is ready.",
+  "settings.kokoro.gpu": "Use the NVIDIA GPU (CUDA) when available",
+  "settings.kokoro.gpuNone": "No NVIDIA GPU detected — Kokoro runs on the CPU.",
+  "settings.kokoro.gpuDetected": "NVIDIA GPU detected",
+  "settings.kokoro.gpuDownload": "Download the GPU engine (~1.2 GB)",
+  "settings.kokoro.gpuDownloading": "Downloading the GPU engine (CUDA)…",
+  "settings.kokoro.gpuActive": "Running on the GPU",
+  "settings.kokoro.gpuTierReady": "GPU engine downloaded — it is used on the next build",
+  "settings.kokoro.gpuUnavailable": "The GPU engine is unavailable — Kokoro runs on the CPU."
 }

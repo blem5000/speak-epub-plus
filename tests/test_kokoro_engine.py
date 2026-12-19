@@ -274,3 +274,122 @@ class TestStatusPayloadSeparatesFilesFromReadiness:
         assert payload["ready"] is True
         for voice in payload["voices"]:
             assert voice["ready"] is True
+
+
+class TestGpuTier:
+    """The Kokoro GPU tier: detection, cache key, opt-in download."""
+
+    def test_split_tiers_all_separates_kokoro_gpu(self):
+        from scripts.runtime_descriptor import split_tiers_all
+
+        text = (
+            "# --- core ---\nrequests==1\n"
+            "# --- local ---\npiper-tts==1\n"
+            "# --- kokoro ---\nkokoro-onnx==0.6.1\n"
+            "# --- kokoro-gpu ---\nonnxruntime-gpu==1.32.0\n"
+        )
+        core, local, kokoro, gpu = split_tiers_all(text)
+        assert core == ["requests==1"]
+        assert local == ["piper-tts==1"]
+        assert kokoro == ["kokoro-onnx==0.6.1"]
+        assert gpu == ["onnxruntime-gpu==1.32.0"]
+
+    def test_gpu_marker_does_not_swallow_the_kokoro_tier(self):
+        """`kokoro-gpu` starts with `kokoro` — the narrow marker must win."""
+        from scripts.runtime_descriptor import split_tiers, split_tiers_all
+
+        text = "# --- kokoro ---\nkokoro-onnx==0.6.1\n# --- kokoro-gpu ---\nonnxruntime-gpu==1.32.0\n"
+        _core, _local, kokoro, gpu = split_tiers_all(text)
+        assert kokoro == ["kokoro-onnx==0.6.1"]
+        assert gpu == ["onnxruntime-gpu==1.32.0"]
+        # the historical 3-way view keeps GPU packages out of the CPU tier
+        assert split_tiers(text)[2] == ["kokoro-onnx==0.6.1"]
+
+    def test_descriptor_carries_the_gpu_tier(self):
+        from scripts.runtime_descriptor import build_descriptor
+
+        req = "# --- core ---\nrequests==1\n# --- kokoro ---\nk==1\n# --- kokoro-gpu ---\nort==1\n"
+        d = build_descriptor("3.11.17+x", req, "https://example.com/releases/download/v1")
+        assert len(d["kokoro_gpu_hash"]) == 16
+        assert d["kokoro_gpu_asset"] == f"speak-epub-kokoro-gpu-{d['kokoro_gpu_hash']}.zip"
+
+    def test_gpu_hash_does_not_disturb_the_other_tiers(self):
+        from scripts.runtime_descriptor import build_descriptor
+
+        base = "# --- core ---\nrequests==1\n# --- local ---\npiper==1\n# --- kokoro ---\nk==1\n"
+        a = build_descriptor("3.11.17+x", base)
+        b = build_descriptor("3.11.17+x", base + "# --- kokoro-gpu ---\nort==1\n")
+        assert a["hash"] == b["hash"]
+        assert a["local_hash"] == b["local_hash"]
+        assert a["kokoro_hash"] == b["kokoro_hash"]
+        assert a["kokoro_gpu_hash"] != b["kokoro_gpu_hash"]
+
+    def test_detect_gpu_reports_the_card_name(self, monkeypatch):
+        class _Done:
+            returncode = 0
+            stdout = b"NVIDIA GeForce RTX 3060 Ti\n"
+            stderr = b""
+
+        monkeypatch.setattr(tts_kokoro, "_nvidia_smi_path", lambda: "nvidia-smi")
+        monkeypatch.setattr(tts_kokoro.subprocess, "run", lambda *a, **k: _Done())
+        info = tts_kokoro.detect_gpu()
+        assert info["available"] is True
+        assert info["name"] == "NVIDIA GeForce RTX 3060 Ti"
+
+    def test_detect_gpu_is_false_without_the_tool(self, monkeypatch):
+        monkeypatch.setattr(tts_kokoro, "_nvidia_smi_path", lambda: None)
+        info = tts_kokoro.detect_gpu()
+        assert info["available"] is False
+        assert "nvidia-smi" in info["reason"]
+
+    def test_gpu_requested_env_override(self, monkeypatch):
+        monkeypatch.setenv("SPEAK_EPUB_KOKORO_GPU", "0")
+        assert tts_kokoro.gpu_requested() is False
+        monkeypatch.setenv("SPEAK_EPUB_KOKORO_GPU", "1")
+        assert tts_kokoro.gpu_requested() is True
+
+    def test_gpu_tier_fetch_uses_the_descriptor_hash(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SPEAK_EPUB_KOKORO_GPU_ENGINE_DIR", str(tmp_path / "gpu"))
+        monkeypatch.setattr(
+            tts_kokoro,
+            "_runtime_descriptor",
+            lambda: {
+                "kokoro_gpu_hash": "gpu123",
+                "kokoro_gpu_asset": "speak-epub-kokoro-gpu-gpu123.zip",
+                "release_url": "https://example.com/releases/download/v1",
+            },
+        )
+        seen = {}
+
+        def _fake_download(url, target, on_log=None):
+            seen["url"] = url
+            seen["target"] = target
+            (target / "onnxruntime").mkdir(parents=True)
+            (target / "nvidia" / "cu13").mkdir(parents=True)
+
+        monkeypatch.setattr(tts_kokoro, "_download_and_extract", _fake_download)
+        res = tts_kokoro.ensure_kokoro_gpu_engine()
+        assert res["ok"] is True and res["downloaded"] is True
+        assert seen["url"].endswith("speak-epub-kokoro-gpu-gpu123.zip")
+        assert seen["target"] == tmp_path / "gpu" / "gpu123"
+
+    def test_prepare_without_download_reports_missing_tier(self, tmp_path, monkeypatch):
+        """A build must never start a 1.2 GB download mid-synthesis."""
+        monkeypatch.setenv("SPEAK_EPUB_KOKORO_GPU", "1")
+        monkeypatch.setenv("SPEAK_EPUB_KOKORO_GPU_ENGINE_DIR", str(tmp_path / "gpu"))
+        monkeypatch.setattr(tts_kokoro, "_engine_site", lambda: tmp_path)
+        monkeypatch.setattr(tts_kokoro, "detect_gpu", lambda: {"available": True, "name": "RTX", "reason": ""})
+        monkeypatch.setattr(tts_kokoro, "_gpu_engine_site", lambda: None)
+        res = tts_kokoro._use_gpu_if_possible(download=False)
+        assert res["active"] is False
+        assert res["error"] == "GPU tier not downloaded"
+
+    def test_status_payload_exposes_the_gpu_state(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SPEAK_EPUB_KOKORO_MODELS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            tts_kokoro, "detect_gpu", lambda: {"available": True, "name": "RTX 3060 Ti", "reason": ""}
+        )
+        payload = tts_kokoro.list_kokoro_voices()
+        assert payload["gpuAvailable"] is True
+        assert payload["gpuDevice"] == "RTX 3060 Ti"
+        assert payload["gpuRequested"] is True
